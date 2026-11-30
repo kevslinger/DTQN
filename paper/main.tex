@@ -13,6 +13,11 @@
 \usepackage{microtype}
 \usepackage{fancyhdr}
 \usepackage{graphicx}
+% Floats stay in their own section and never move past the references
+\usepackage[section]{placeins}
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{3}
+\setcounter{totalnumber}{6}
 
 \graphicspath{{media/}}
 
@@ -56,6 +61,7 @@ Episodic Memory \and Transformers \and k-Nearest Neighbours}
 \input{sections/07-discussion}
 \input{sections/08-conclusion}
 
+\FloatBarrier
 \bibliographystyle{unsrt}
 \bibliography{references}
 

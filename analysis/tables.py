@@ -176,7 +176,7 @@ def latex_table(rows: Sequence[Row], caption: str, label: str) -> str:
     columns = list(rows[0])
     alignment = "l" + "r" * (len(columns) - 1)
     lines = [
-        r"\begin{table}[t]",
+        r"\begin{table}[!htbp]",
         r"\centering",
         r"\small",
         rf"\caption{{{_latex_text(caption)}}}",

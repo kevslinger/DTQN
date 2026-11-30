@@ -29,7 +29,7 @@ seeds reached 51\% success without a fixed-side policy.
 \input{tables/aggregate_metrics_return}
 \input{tables/side_bias_summary}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
   \includegraphics[width=\linewidth]{aggregate_metrics}
   \caption{Mean, interquartile mean (IQM), median and optimality gap of the final
@@ -37,7 +37,7 @@ seeds reached 51\% success without a fixed-side policy.
   \label{fig:aggregate-metrics}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
   \includegraphics[width=\linewidth]{aggregate_metrics_return}
   \caption{Aggregate metrics of the final return, min-max normalized per task over
@@ -45,7 +45,7 @@ seeds reached 51\% success without a fixed-side policy.
   \label{fig:aggregate-metrics-return}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
   \includegraphics[width=\linewidth]{iqm_learning_curves}
   \caption{IQM success rate during training, with 95\% stratified bootstrap
@@ -53,7 +53,7 @@ seeds reached 51\% success without a fixed-side policy.
   \label{fig:iqm-learning-curves}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
   \includegraphics[width=\linewidth]{performance_profiles}
   \caption{Performance profiles: fraction of runs whose final success rate exceeds
@@ -61,7 +61,7 @@ seeds reached 51\% success without a fixed-side policy.
   \label{fig:performance-profiles}
 \end{figure}
 
-\begin{figure}[t]
+\begin{figure}[!htbp]
   \centering
   \includegraphics[width=0.8\linewidth]{probability_of_improvement}
   \caption{Probability of improvement of each candidate over its baseline with the
@@ -102,7 +102,7 @@ apparent lead of DTQN-kNN on Hallway with three seeds disappears with five:
 0.45 against 0.49 for DTQN, with a probability of improvement of 0.52 [0.20, 0.88]
 (Table~\ref{tab:paper-envs-hallway-probability-of-improvement}).
 
-\begin{table}[t]
+\begin{table}[!htbp]
 \centering
 \small
 \caption{Mean (standard deviation) final success rate per environment over
