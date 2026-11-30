@@ -1,6 +1,83 @@
 \section{Introduction}
 \label{sec:introduction}
-% TODO: POMDPs need memory; DTQN only sees the last K observations;
-% cues older than the window are lost. Contribution: a pluggable
-% kNN episodic memory that extends DTQN's reach without growing K.
-% refs: \cite{kaelbling1998pomdp,hausknecht2015drqn,esslinger2022dtqn,wu2022memorizing}
+
+Reinforcement learning (RL) agents must act in environments whose states are
+far too numerous to enumerate. Tabular methods store one value per
+state--action pair and therefore cannot scale to such problems, nor can they
+generalize from the states an agent has visited to similar states it has not.
+Function approximation addresses both issues by representing the value
+function with a parameterized model whose parameters are shared across states.
+The cost of this generality is stability: combining function approximation
+with bootstrapping and off-policy updates can cause divergence, a difficulty
+analyzed by Tsitsiklis and Van Roy~\cite{tsitsiklis1997td}. Sutton and Barto's
+textbook~\cite{sutton2018rl} presents this material as a whole, from the Markov
+decision process formulation to the approximation of value functions from
+experience.
+
+Deep neural networks became the standard approximator for this purpose. Mnih
+et al.~\cite{mnih2015dqn} introduced the Deep Q-Network (DQN), a convolutional
+network that estimates action values directly from raw pixels. Two mechanisms
+made its training stable: an experience replay buffer, which breaks the
+temporal correlation between training samples, and a target network, which is
+updated periodically and keeps the bootstrapped targets fixed for a while. DQN
+reached performance on par with or above that of a professional human tester
+on many of the 49 Atari 2600 games it was evaluated on. Its design became the
+template for most later value-based deep RL methods, including Double
+DQN~\cite{vanhasselt2016ddqn}.
+
+DQN assumes that the current observation is enough to choose a good action,
+which holds only when the environment is fully observable. Many practical
+tasks are partially observable: observations give only a partial or noisy view
+of the underlying state~\cite{kaelbling1998pomdp}, and naive methods often
+fail in such settings without additional architectural or training
+support~\cite{pinto2017asymmetric,igl2018dvrl,ma2020dpfrl}. Prior work has
+handled the missing state in three ways: truncating the history to a fixed
+length, maintaining a belief over the state, or encoding the history with
+recurrence~\cite{zhu2017pomdp,kaelbling1998pomdp}. Since the deep learning
+revolution, recurrence has been a common choice. Hausknecht and Stone~\cite{hausknecht2015drqn} introduced the
+Deep Recurrent Q-Network (DRQN), which replaces the first fully connected layer
+after the convolutional encoder with a long short-term
+memory~(LSTM)~\cite{hochreiter1997lstm} network, and recurrent model-free
+agents remain a strong baseline for many partially observable
+tasks~\cite{ni2021recurrent}. Recurrent networks are nonetheless fragile and
+difficult to train. They often need warm-up strategies to initialize the
+hidden state at the start of each training batch~\cite{lample2017fps}, and
+DRQN resets that state to zero at the start of each sampled update. The
+entire history must be compressed into one fixed-size vector.
+
+Transformers replace recurrence with attention over a sequence of
+inputs~\cite{vaswani2017attention}, which gives direct access to each element
+of the sequence. The Deep Transformer Q-Network (DTQN)~\cite{esslinger2022dtqn}
+uses a transformer decoder to encode an agent's history. It embeds each of the
+agent's most recent $k$ observations, adds a learned positional encoding for
+its position in the history, and applies causally masked self-attention. DTQN
+trains on the Q-values produced for every timestep in the window rather than
+only the last one, and it outperforms or is competitive with its baselines in
+learning speed and final performance on all of its domains.
+
+DTQN's reach is nonetheless set by its window. The network sees only the most
+recent $k$ observations, and the DTQN paper fixes $k = 50$ in all of its
+experiments without studying other window lengths. Anything older than the
+window is invisible to the network, so an agent whose decisive cue has slid
+out of the window must guess, as in a T-Maze whose cue appears many steps before
+the decision. The limitation is general: a fixed-length context cannot capture
+dependencies beyond its length and fragments long sequences into
+segments~\cite{dai2019transformerxl}. Enlarging the window is expensive, because
+self-attention costs $O(n^2 d)$ per layer for a sequence of length $n$ and
+model dimension $d$~\cite{vaswani2017attention}.
+
+Memory-augmented transformers address this by keeping a larger store of past
+keys and values outside the window and retrieving the most relevant entries
+when needed~\cite{wu2022memorizing}. We adapt this idea to DTQN. We propose a
+pluggable $k$-nearest-neighbour (kNN) episodic memory with two roles. First,
+because the store has bounded capacity, a kNN module decides which transitions
+are worth keeping. Second, at each step the agent retrieves the entries
+most similar to its current context and mixes them with attention over the local
+window through a learned gate. This extends the reach of DTQN beyond the last
+$k$ observations without increasing $k$. The attention cost over the local
+window does not grow with the length of the episode, and the retrieval searches
+only the bounded store. The remainder of this paper reviews the background and
+related work (Sections~\ref{sec:background} and \ref{sec:related-work}),
+describes the method (Section~\ref{sec:method}), and reports the experimental
+setup and results on T-Maze and related environments
+(Sections~\ref{sec:experimental-setup}--\ref{sec:discussion}).
