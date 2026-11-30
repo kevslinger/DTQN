@@ -335,3 +335,4 @@ footer { color: var(--muted); font-size: .8rem; margin: 20px 0; }
   button:not(.token), select, .button, .run-tools input, .browser-controls input[type="number"] { min-height: 44px; }
   .episode-nav button { padding: 8px 12px; }
 }
+#run-count { display: block; margin-top: 4px; font-size: .75rem; }

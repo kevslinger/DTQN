@@ -108,7 +108,7 @@
       $("experiment-select").value = restoring.e;
       const run = currentExperiment().runs.find(item => item.id === restoring.r);
       if (run) {
-        options("run-select", visibleRuns()); $("run-select").value = run.id;
+        options("run-select", visibleRuns()); $("run-select").value = run.id; updateRunCount(currentExperiment().runs.length);
         options("phase-select", run.phases);
         if (run.phases.some(item => item.id === restoring.p)) { $("phase-select").value = restoring.p; selectPhase(); return; }
       }
@@ -121,20 +121,34 @@
     }
     selectExperiment();
   }
+  // The filter matches the experiment's name too, e.g. "Hallway kNN" or "context 6 seed 3"
+  const filterWords = () => $("run-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const matchingRuns = (experiment, words) => (experiment?.runs || []).filter(run => words.every(word => `${experiment.label} ${run.label} ${run.id}`.toLowerCase().includes(word)));
   function visibleRuns() {
-    const words = $("run-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-    const runs = (currentExperiment()?.runs || []).filter(run => words.every(word => `${run.label} ${run.id}`.toLowerCase().includes(word)));
+    const runs = matchingRuns(currentExperiment(), filterWords());
     const sort = $("run-sort").value;
     if (sort === "name") runs.sort((a, b) => a.label.localeCompare(b.label));
     else if (sort === "success") runs.sort((a, b) => (b.success ?? -1) - (a.success ?? -1));
     else if (sort === "seed") runs.sort((a, b) => (a.training_seed ?? 0) - (b.training_seed ?? 0) || a.label.localeCompare(b.label));
     return runs.map(run => ({...run, label: Number.isFinite(run.success) ? `${run.label} · ${percent(run.success)} success` : run.label}));
   }
-  function selectExperiment() {
+  function updateRunCount(shown) {
+    const words = filterWords(), total = currentExperiment()?.runs.length || 0;
+    const elsewhere = words.length ? library.experiments.filter(item => item !== currentExperiment() && matchingRuns(item, words).length).length : 0;
+    text("run-count", words.length ? `${shown} of ${total} runs${elsewhere ? ` · also in ${elsewhere} other experiment${elsewhere > 1 ? "s" : ""}` : ""}` : `${total} runs`);
+  }
+  function selectExperiment(fromFilter) {
+    // Typing jumps to the first experiment with a match when the current one has none
+    const words = filterWords();
+    if (fromFilter === true && words.length && !matchingRuns(currentExperiment(), words).length) {
+      const other = library.experiments.find(item => matchingRuns(item, words).length);
+      if (other) $("experiment-select").value = other.id;
+    }
     const previous = $("run-select").value, runs = visibleRuns();
-    options("run-select", runs);
+    options("run-select", runs); updateRunCount(runs.length);
     if (runs.some(run => run.id === previous)) $("run-select").value = previous;
     if (!runs.length) { options("phase-select", []); text("message", "No run matches the filter."); return; }
+    text("message", "");
     selectRun();
   }
   function selectRun() {
@@ -701,7 +715,7 @@
     if(theme==="auto")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;
     try{if(theme==="auto")localStorage.removeItem("viewer-theme");else localStorage.setItem("viewer-theme",theme);}catch{}
   };
-  $("run-filter").oninput=selectExperiment;
+  $("run-filter").oninput=()=>selectExperiment(true);
   // Phones: banks follow the screen width; swipe on the scene steps through frames
   let resizeTimer=null;
   new ResizeObserver(()=>{ if(!data)return; clearTimeout(resizeTimer); resizeTimer=setTimeout(()=>{prepareBanks();renderMemory();},100); }).observe($("workspace"));
