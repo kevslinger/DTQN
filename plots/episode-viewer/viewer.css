@@ -361,3 +361,12 @@ footer { color: var(--muted); font-size: .8rem; margin: 20px 0; }
 @media (max-width: 900px) {
   .results-layout { grid-template-columns: minmax(0, 1fr); }
 }
+/* Chart series: validated categorical slots, stepped per theme */
+:root { --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #6250d6; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #9085e9; }
+}
+:root[data-theme="dark"] { --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #9085e9; }
+.tip-row { display: flex; align-items: center; gap: 6px; }
+.tip-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+.chart-tooltip strong { margin-bottom: 2px; }
