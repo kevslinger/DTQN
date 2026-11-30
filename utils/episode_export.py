@@ -110,6 +110,28 @@ def memory_frame(
     }
 
 
+def compact_frame(frame: Dict[str, Any], adapter: str) -> None:
+    """Drop what the viewer derives, so long episodes stay small.
+
+    Memory entries and context steps follow from the step number, the context
+    length and the memory size; Car Flag repeats its constants in every frame.
+    """
+    frame.pop("context_steps", None)
+    memory = frame.get("memory")
+    if memory:
+        memory.pop("entries", None)
+        for head in memory["heads"]:
+            head["gate"] = round(head["gate"], 4)
+            for hit in head["neighbors"]:
+                hit["similarity"] = round(hit["similarity"], 4)
+                hit["weight"] = round(hit["weight"], 4)
+    if "q_values" in frame:
+        frame["q_values"] = [round(value, 4) for value in frame["q_values"]]
+    if adapter == "CarFlag":
+        state = frame["world_state"]
+        frame["world_state"] = {"adapter": state["adapter"], "state": state["state"]}
+
+
 def rollout_events(
     agent: Any,
     env: Any,
@@ -235,6 +257,7 @@ def export_rollout(
         frames = captured[episode["id"]]
         for index, frame in enumerate(episode["frames"]):
             frame.update(frames.get(index, {}))
+            compact_frame(frame, episode["adapter"])
         episode["memory_available"] = memory is not None
         episode["memory_note"] = (
             "Recorded by replaying the saved policy with the evaluation seed."

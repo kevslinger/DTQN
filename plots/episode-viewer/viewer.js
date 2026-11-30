@@ -4,19 +4,22 @@
   const names = ["Right", "Up", "Left", "Down"];
   const ns = "http://www.w3.org/2000/svg";
   const mapColors = {
-    context: {fill: "#e9f2fa", stroke: "#86a9c9", label: "Local context", description: "Source observations in the local input window, including the current observation."},
-    memory: {fill: "#f0ebf8", stroke: "#a391bf", label: "In memory", description: "Source observation of an entry in external memory. The stored representation is shown in the memory panel."},
-    retrieved: {fill: "#fff0d6", stroke: "#b68434", label: "Retrieved source", description: "Source observation retrieved by one of the attention heads currently shown."},
-    corridor: {fill: "#fff", stroke: "#ccc", label: "Open cell", description: "Corridor or branch cell. An open branch can still be the wrong answer."},
-    wall: {fill: "#eee", stroke: "#ccc", label: "Wall", description: "Blocked area, shown with the same diagonal hatching as the map."},
+    context: {fill: "var(--context)", stroke: "var(--context-stroke)", label: "Local context", description: "Source observations in the local input window, including the current observation."},
+    memory: {fill: "var(--memory)", stroke: "var(--memory-stroke)", label: "In memory", description: "Source observation of an entry in external memory. The stored representation is shown in the memory panel."},
+    retrieved: {fill: "var(--retrieved)", stroke: "var(--retrieved-stroke)", label: "Retrieved source", description: "Source observation retrieved by one of the attention heads currently shown."},
+    corridor: {fill: "var(--cell)", stroke: "var(--cell-stroke)", label: "Open cell", description: "Corridor or branch cell. An open branch can still be the wrong answer."},
+    wall: {fill: "var(--wall)", stroke: "var(--cell-stroke)", label: "Wall", description: "Blocked area, shown with the same diagonal hatching as the map."},
   };
   let data = null, episodeIndex = 0, frameIndex = 0, timer = null;
   let memoryCapacity = 0, contextCapacity = 0;
-  let library = null, liveLibrary = false, requestNumber = 0, pendingRequest = null;
+  let library = null, liveLibrary = false, staticLibrary = false, requestNumber = 0, pendingRequest = null;
   const embeddedRecordings = new Map();
   // Episode outcomes per phase, the view restored from the URL, and autoplay on load
   const outcomes = new Map();
-  let restoring = null, autoplay = true;
+  let restoring = null;
+  const phone = matchMedia("(max-width: 700px)");
+  // Respect reduced motion: open episodes paused
+  const autoplay = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const readHash = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
   function writeHash() {
     const phase = currentPhase();
@@ -35,12 +38,28 @@
   };
   const svgNode = (tag, attrs, value) => {
     const item = document.createElementNS(ns, tag);
-    Object.entries(attrs).forEach(([key, val]) => item.setAttribute(key, String(val)));
+    Object.entries(attrs).forEach(([key, val]) => {
+      // Theme colors are CSS variables, which SVG presentation attributes do not resolve
+      if (typeof val === "string" && val.startsWith("var(")) item.style.setProperty(key, val);
+      else item.setAttribute(key, String(val));
+    });
     if (value !== undefined) item.textContent = value;
     return item;
   };
   const number = value => Number.isFinite(value) ? value.toFixed(3) : String(value);
   const percent = value => `${(100 * value).toFixed(1)}%`;
+  const actionName = index => episode().action_names?.[index] ?? names[index];
+  // Exports may omit what follows from the step number (keeps long episodes small)
+  const contextSteps = (f, index) => f.terminal ? [] : f.context_steps || (episode().context ? Array.from({length: Math.min(episode().context, index + 1)}, (_, i) => index - Math.min(episode().context, index + 1) + 1 + i) : []);
+  const memoryEntries = (f, index) => {
+    if (!f.memory) return [];
+    if (f.memory.entries) return f.memory.entries;
+    const size = f.memory.capacity, newest = index - (episode().context || 0);
+    const entries = [];
+    for (let step = Math.max(0, newest - size + 1); step <= newest; step++) entries.push({slot: step % size, step});
+    return entries;
+  };
+  const sceneNames = {AssociativeCorridor: "Associative corridor", NoisyTMaze: "Noisy T-Maze", PassiveTMaze: "Passive T-Maze", CarFlag: "Car Flag", Hallway: "Hallway", HeavenHell: "Heaven/Hell", GridVerse: "GridVerse Memory"};
   const selectedHeads = () => (frame().memory?.heads || []).filter(h => $("head-select").value === "all" || String(h.head) === $("head-select").value);
   const retrievals = () => {
     const result = new Map();
@@ -55,7 +74,8 @@
   function display(value, selectedEpisode) {
     if (!value || value.schema_version !== 1 || !Array.isArray(value.episodes) || !value.episodes.length) throw new Error("This is not an episode export. Generate one with scripts/export_episode.py.");
     for (const ep of value.episodes) {
-      if (!Array.isArray(ep.frames) || !ep.frames.length || !ep.map || ep.map.width !== 9 || ![3, 6].includes(ep.map.height)) throw new Error("Episode data has no supported corridor map.");
+      const corridor = !ep.map?.kind || ep.map.kind === "corridor";
+      if (!Array.isArray(ep.frames) || !ep.frames.length || !ep.map || (corridor && (ep.map.width !== 9 || ![3, 6].includes(ep.map.height))) || !["corridor", "grid", "track", undefined].includes(ep.map.kind)) throw new Error("Episode data has no supported map.");
       if (!ep.frames.every(f => Array.isArray(f.coordinate) && f.coordinate.length === 2)) throw new Error("Episode data has missing coordinates.");
     }
     stop(); data = value; episodeIndex = data.episodes.findIndex(ep => ep.id === selectedEpisode); frameIndex = 0;
@@ -82,7 +102,7 @@
     $("refresh-library").hidden = !live; $("library-link").hidden = live;
     options("experiment-select", library.experiments);
     const hidden = (library.unsupported || []).map(item => `${item.experiment}: ${item.recordings} × ${item.adapter}`);
-    text("library-note", (live ? "Saved recordings · episodes load on demand. Checkpoint exports are labeled separately in Phase." : "Selected exported episodes.") + (hidden.length ? ` Not viewable (environment not supported): ${hidden.join("; ")}.` : ""));
+    text("library-note", (live ? "Saved recordings · episodes load on demand. Checkpoint exports are labeled separately in Phase." : staticLibrary ? "Greedy evaluation episodes replayed from the saved policies." : "Selected exported episodes.") + (hidden.length ? ` Not viewable (environment not supported): ${hidden.join("; ")}.` : ""));
     restoring = readHash();
     if (library.experiments.some(item => item.id === restoring.e)) {
       $("experiment-select").value = restoring.e;
@@ -151,7 +171,9 @@
     $("workspace").hidden = true; $("empty").hidden = true; input.disabled = true;
     $("message").classList.add("loading"); text("message", `Loading episode ${id}…`);
     try {
-      const value = liveLibrary ? await fetchJSON(`/api/episode?recording=${encodeURIComponent(phase.id)}&episode=${id}`, controller.signal) : embeddedRecordings.get(phase.id);
+      const value = liveLibrary ? await fetchJSON(`/api/episode?recording=${encodeURIComponent(phase.id)}&episode=${id}`, controller.signal)
+        : staticLibrary ? await fetchFresh(`episodes/${phase.id}/${id}.json`, controller.signal)
+        : embeddedRecordings.get(phase.id);
       if (ticket !== requestNumber) return;
       display(value, id);
     } catch (error) {
@@ -244,10 +266,18 @@
     $("next-failure").disabled = $("next-success").disabled = !known;
     $("previous-episode").disabled = $("next-episode").disabled = !phase;
   }
+  // Revalidate on every visit, so a republished site never shows stale files
+  async function fetchFresh(url, signal) {
+    const response = await fetch(url, {cache: "no-cache", signal});
+    if (!response.ok) throw new Error(`Could not load ${url} (${response.status})`);
+    return response.json();
+  }
   async function loadStaticSite() {
-    // Published copy (e.g. GitHub Pages): exports.json lists the export files next to the page
-    const files = await fetchJSON("exports.json");
-    load(await Promise.all(files.map(file => fetchJSON(file))));
+    // Published copy (e.g. GitHub Pages): a catalog, then one file per episode on demand
+    const catalog = await fetchFresh("catalog.json");
+    staticLibrary = true;
+    for (const experiment of catalog.experiments) for (const run of experiment.runs) for (const phase of run.phases) if (phase.outcomes) outcomes.set(phase.id, phase.outcomes);
+    setLibrary(catalog, false);
     $("library-link").hidden = true; $("refresh-library").hidden = true;
   }
   async function refreshLibrary() {
@@ -266,11 +296,13 @@
     contextCapacity = Math.max(0, data.parameters?.context || 0, ...data.episodes.map(ep => ep.context || 0));
     memoryCapacity = Math.max(0, hasMemory ? data.parameters?.memory_size || 0 : 0, ...recorded);
     if (!memoryCapacity && hasMemory) {
-      memoryCapacity = Math.max(0, ...data.episodes.map(ep => (ep.world.corridor_length + (ep.adapter === "AssociativeCorridor" ? 0 : 1)) - (ep.context || 1)));
+      memoryCapacity = Math.max(0, ...data.episodes.map(ep => ((ep.world?.corridor_length || 0) + (ep.adapter === "AssociativeCorridor" ? 0 : 1)) - (ep.context || 1)));
     }
     for (const [id, capacity] of [["memory-bank", memoryCapacity], ["context-bank", contextCapacity]]) {
       const side = Math.max(1, Math.ceil(Math.sqrt(capacity)));
-      const maxWidth = id === "memory-bank" ? 296 : 236;
+      // Phones: fill the panel's width; wider screens keep the fixed side column
+      const panelWidth = phone.matches ? $(id).parentElement.clientWidth - 2 : 0;
+      const maxWidth = panelWidth > 100 ? panelWidth : id === "memory-bank" ? 296 : 236;
       const size = Math.min(56, Math.max(8, Math.floor((maxWidth - (side - 1) * 4) / side)));
       const bank = $(id);
       bank.style.setProperty("--grid-side", side);
@@ -323,21 +355,122 @@
       let label;
       if (kind === "agent") {
         label = "Agent"; item.title = frame().terminal ? "Final position; the episode has ended." : "Current position; the arrow points toward the selected action.";
-        icon.append(svgNode("circle",{cx:10,cy:9,r:7,fill:"#234f48",stroke:"#163e38"}));
-        if (Number.isInteger(frame().action)) icon.append(svgNode("path",{d:"M8 5l5 4-5 4",fill:"none",stroke:"#fff","stroke-width":1.5,
-          transform:`rotate(${[0,-90,180,90][frame().action] ?? 0} 10 9)`}));
+        icon.append(svgNode("circle",{cx:10,cy:9,r:7,fill:"var(--agent)",stroke:"var(--agent-stroke)"}));
+        if (Number.isInteger(frame().action)) icon.append(svgNode("path",{d:"M8 5l5 4-5 4",fill:"none",stroke:"var(--agent-arrow)","stroke-width":1.5,
+          transform:`rotate(${arrowAngle(frame())} 10 9)`}));
       } else if (kind === "trail") {
         label = "Path taken"; item.title = "The agent's recorded movements up to this frame.";
-        icon.append(svgNode("line",{x1:1,y1:9,x2:19,y2:9,stroke:"#587e76","stroke-width":3,"stroke-opacity":.55}));
+        icon.append(svgNode("line",{x1:1,y1:9,x2:19,y2:9,stroke:"var(--trail)","stroke-width":3,"stroke-opacity":.55}));
       } else {
         const color = mapColors[kind]; label = color.label; item.title = color.description;
         icon.append(svgNode("rect",{x:2,y:1,width:16,height:16,fill:color.fill,stroke:color.stroke,"stroke-width":kind === "retrieved" ? 2 : 1}));
-        if (kind === "wall") for (let x=4;x<=12;x+=4) icon.append(svgNode("path",{d:`M${x} 14l5 -10`,stroke:"#d3d3d3","stroke-width":1.2}));
+        if (kind === "wall") for (let x=4;x<=12;x+=4) icon.append(svgNode("path",{d:`M${x} 14l5 -10`,stroke:"var(--hatch)","stroke-width":1.2}));
       }
       item.append(icon,node("span",label)); legend.append(item);
     }
   }
+  // Arrow direction: corridors point toward the action; grid worlds show the heading
+  const headingAngles = {N: -90, E: 0, S: 90, W: 180};
+  function arrowAngle(f) {
+    if (episode().map.kind === "grid") return headingAngles[f.heading] ?? -90;
+    return [0,-90,180,90][f.action] ?? 0;
+  }
+  function stepSets(f) {
+    return {ctx: new Set(contextSteps(f, frameIndex)), memory: new Set(memoryEntries(f, frameIndex).map(e => e.step)), hits: retrievals()};
+  }
+  function highlightOf(indices, sets) {
+    return indices.some(i => sets.hits.has(i)) ? "retrieved" : indices.some(i => sets.ctx.has(i)) ? "context" : indices.some(i => sets.memory.has(i)) ? "memory" : "corridor";
+  }
+  const cellStyles = {
+    Heaven: {fill: "var(--heaven)", stroke: "var(--heaven-stroke)", label: "Heaven"},
+    Hell: {fill: "var(--hell)", stroke: "var(--hell-stroke)", label: "Hell"},
+    Priest: {fill: "var(--priest)", stroke: "var(--priest-stroke)", label: "Priest"},
+    Goal: {fill: "var(--heaven)", stroke: "var(--heaven-stroke)", label: "Goal"},
+    Landmark: {label: "Landmark"},
+  };
+  const gridColors = {RED: "#c0392b", GREEN: "#2e8b57", BLUE: "#2f6fb0", YELLOW: "#d4a017"};
+  function drawAgent(scene, ax, ay, f, radius) {
+    const agent = svgNode("g", {"data-agent": true});
+    agent.append(svgNode("circle", {cx:ax,cy:ay,r:radius,fill:"var(--agent)",stroke:"var(--agent-stroke)","stroke-width":2}));
+    if (!f.terminal && (Number.isInteger(f.action) || f.heading)) agent.append(svgNode("path", {d:`M${ax-radius/4} ${ay-radius*3/8}l${radius*9/16} ${radius*3/8} ${-radius*9/16} ${radius*3/8}`,fill:"none",stroke:"var(--agent-arrow)","stroke-width":2.5,"stroke-linecap":"square",transform:`rotate(${arrowAngle(f)} ${ax} ${ay})`}));
+    scene.append(agent);
+  }
+  function drawGridWorld() {
+    const ep = episode(), f = frame(), scene = $("scene"), map = ep.map;
+    const size = Math.min(64, Math.floor(704 / Math.max(map.width, 1))), width = map.width * size, height = map.height * size;
+    const key = p => `${p[0]},${p[1]}`, sets = stepSets(f), byPosition = new Map();
+    ep.frames.forEach((item, index) => {
+      if (item.terminal) return;
+      const k = key(item.coordinate);
+      if (!byPosition.has(k)) byPosition.set(k, []);
+      byPosition.get(k).push(index);
+    });
+    scene.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    scene.setAttribute("aria-label", `${sceneNames[ep.adapter] || ep.adapter}, ${map.width} by ${map.height} grid, observation ${frameIndex + 1}, agent at ${f.coordinate.join(", ")}`);
+    scene.replaceChildren(svgNode("title", {}, `${ep.adapter} · ${f.terminal ? "Terminal" : `Observation ${frameIndex + 1}`}`));
+    scene.append(svgNode("rect", {width, height, fill: "var(--scene-bg)"}));
+    const visibleKinds = new Set();
+    map.cells.forEach((row, y) => row.forEach((type, x) => {
+      const [base, color] = type.split(":"), walkable = base !== "Wall";
+      const indices = byPosition.get(key([x, y])) || [], kind = walkable ? highlightOf(indices, sets) : "wall";
+      const style = mapColors[kind], special = cellStyles[base];
+      visibleKinds.add(kind);
+      const group = svgNode("g", {"data-cell": `${x},${y}`, "data-type": type, "data-highlight": kind});
+      group.append(svgNode("rect", {x: x*size+2, y: y*size+2, width: size-4, height: size-4,
+        fill: kind === "corridor" && special?.fill ? special.fill : style.fill, stroke: special?.stroke && kind === "corridor" ? special.stroke : style.stroke, "stroke-width": kind === "retrieved" ? 2 : 1}));
+      if (!walkable) for (let n = 0; n < 3; n++) group.append(svgNode("path", {d: `M${x*size+size*.23+n*size*.19} ${y*size+size*.69}l${size*.2} ${-size*.38}`, stroke: "var(--hatch)", "stroke-width": 2}));
+      if (color && gridColors[color]) group.append(svgNode("rect", {x: x*size+size*.22, y: y*size+size*.22, width: size*.56, height: size*.56, fill: gridColors[color], rx: base === "Beacon" ? size*.28 : 2, opacity: .85}));
+      const label = special?.label || (color ? base : "");
+      if (label) group.append(svgNode("text", {x: (x+.5)*size, y: y*size+size-6, "text-anchor": "middle", "font-size": Math.max(11, size/4.5), "font-family": "system-ui", fill: "var(--map-text)"}, label));
+      const descriptions = indices.map(i => `Step ${i + 1}: ${ep.frames[i].label}`);
+      if (label) descriptions.unshift(color ? `${base} (${color.toLowerCase()})` : label);
+      descriptions.push(style.description);
+      group.append(svgNode("title", {}, descriptions.join("\n")));
+      scene.append(group);
+    }));
+    const path = ep.frames.slice(0, frameIndex + 1).map(item => `${(item.coordinate[0]+.5)*size},${(item.coordinate[1]+.5)*size}`);
+    if (path.length > 1) scene.append(svgNode("polyline", {points: path.join(" "), fill: "none", stroke: "var(--trail)", "stroke-width": 3, "stroke-opacity": .55}));
+    drawAgent(scene, (f.coordinate[0]+.5)*size, (f.coordinate[1]+.5)*size, f, size/4);
+    drawLegend(visibleKinds, path.length > 1);
+  }
+  function drawTrack() {
+    const ep = episode(), f = frame(), scene = $("scene"), map = ep.map, width = 640, height = 190, pad = 40;
+    const sx = value => pad + (value - map.min) / (map.max - map.min) * (width - 2 * pad), road = 110, sets = stepSets(f);
+    scene.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    scene.setAttribute("aria-label", `Car Flag road, observation ${frameIndex + 1}, car at ${f.coordinate[0].toFixed(3)}`);
+    scene.replaceChildren(svgNode("title", {}, `Car Flag · ${f.terminal ? "Terminal" : `Observation ${frameIndex + 1}`}`));
+    scene.append(svgNode("rect", {width, height, fill: "var(--scene-bg)"}));
+    scene.append(svgNode("rect", {x: sx(map.priest[0]), y: road - 44, width: sx(map.priest[1]) - sx(map.priest[0]), height: 60, fill: "var(--priest)", stroke: "var(--priest-stroke)"}));
+    scene.append(svgNode("text", {x: (sx(map.priest[0]) + sx(map.priest[1])) / 2, y: road - 52, "text-anchor": "middle", "font-size": 20, "font-family": "system-ui", fill: "var(--priest-text)"}, "Priest zone"));
+    scene.append(svgNode("line", {x1: pad, y1: road, x2: width - pad, y2: road, stroke: "var(--map-muted)", "stroke-width": 3}));
+    for (const [position, label, fill] of [[map.heaven, "Heaven", "#2e8b57"], [map.hell, "Hell", "#c0392b"]]) {
+      const x = sx(position);
+      scene.append(svgNode("line", {x1: x, y1: road, x2: x, y2: road - 70, stroke: "var(--map-strong)", "stroke-width": 2}));
+      scene.append(svgNode("path", {d: `M${x} ${road-70}l${position < 0 ? -26 : 26} 9 ${position < 0 ? 26 : -26} 9z`, fill}));
+      scene.append(svgNode("text", {x, y: road - 78, "text-anchor": "middle", "font-size": 20, "font-family": "system-ui", fill: "var(--map-text)"}, label));
+    }
+    // One tick per observed step, colored by whether the step is in context, in memory or retrieved
+    const visibleKinds = new Set(["corridor"]);
+    ep.frames.slice(0, frameIndex + 1).forEach((item, index) => {
+      if (item.terminal) return;
+      const kind = highlightOf([index], sets), style = mapColors[kind];
+      visibleKinds.add(kind);
+      const tick = svgNode("rect", {x: sx(item.coordinate[0]) - 3, y: road + 10 + (kind === "corridor" ? 0 : 10), width: 6, height: kind === "corridor" ? 12 : 24, fill: kind === "corridor" ? "var(--tick)" : style.stroke});
+      tick.append(svgNode("title", {}, `Step ${index + 1}: ${item.label}`));
+      scene.append(tick);
+    });
+    const x = sx(f.coordinate[0]);
+    drawAgent(scene, x, road, f, 16);
+    if (Number.isFinite(f.velocity) && Math.abs(f.velocity) > 1e-4) scene.append(svgNode("line", {x1: x, y1: road - 20, x2: x + Math.sign(f.velocity) * Math.min(60, Math.abs(f.velocity) * 900), y2: road - 20, stroke: "var(--agent)", "stroke-width": 2}));
+    drawLegend(visibleKinds, false);
+  }
   function drawScene() {
+    const kind = episode().map.kind;
+    if (kind === "grid") drawGridWorld();
+    else if (kind === "track") drawTrack();
+    else drawCorridor();
+  }
+  function drawCorridor() {
     const ep = episode(), f = frame(), scene = $("scene"), size = 64, width = 9, height = ep.map.height;
     const centerX = 4, centerY = Math.floor(height / 2);
     const startX = f.coordinate[0] - centerX, startY = f.coordinate[1] + centerY;
@@ -390,9 +523,9 @@
     scene.replaceChildren(svgNode("title", {}, `${ep.adapter} · ${f.terminal ? "Terminal" : `Observation ${frameIndex + 1}`}`));
     const defs=svgNode("defs",{}), clip=svgNode("clipPath",{id:"grid-clip"});
     clip.append(svgNode("rect",{x:0,y:header,width:width*size,height:height*size}));defs.append(clip);scene.append(defs);
-    scene.append(svgNode("rect", {width: width * size, height: fullHeight, fill: "#fff"}));
-    scene.append(svgNode("text", {x: 2, y: 12, fill: "#606060", "font-size": 11, "font-family": "system-ui"}, "OBSERVATION STEPS"));
-    const ctx = new Set(f.terminal ? [] : f.context_steps || []), memory = new Set((f.memory?.entries || []).map(e => e.step)), hits = retrievals();
+    scene.append(svgNode("rect", {width: width * size, height: fullHeight, fill: "var(--scene-bg)"}));
+    scene.append(svgNode("text", {x: 2, y: 12, fill: "var(--muted)", "font-size": 11, "font-family": "system-ui"}, "OBSERVATION STEPS"));
+    const {ctx, memory, hits} = stepSets(f);
     for (let col = 0; col < width; col++) {
       const indices = [...(byColumn.get(startX + col) || [])].sort((a,b) => a-b);
       if (!indices.length) continue;
@@ -408,7 +541,7 @@
         labels.append(svgNode("text", {
           x: labelX + numberWidth / 2, y: 30, "text-anchor": "middle", "font-family": "ui-monospace,monospace", "font-size": fontSize,
           "data-step-label": index + 1,
-          fill: index === frameIndex ? "#174d70" : hits.has(index) ? "#8a570c" : index > frameIndex ? "#888" : "#444",
+          fill: index === frameIndex ? "var(--step-current)" : hits.has(index) ? "var(--step-hit)" : index > frameIndex ? "var(--map-faint)" : "var(--map-strong)",
           "font-weight": index === frameIndex ? 700 : 400,
         }, index + 1));
         labelX += numberWidth + gap;
@@ -425,7 +558,7 @@
       group.append(svgNode("rect", {x: col * size + 2, y: header + row * size + 2, width: size - 4, height: size - 4,
         fill: color.fill, stroke: color.stroke, "stroke-width": kind === "retrieved" ? 2 : 1}));
       if (!walkable) {
-        for (let n = 0; n < 3; n++) group.append(svgNode("path", {d: `M${col*size+15+n*12} ${header+row*size+44}l13 -24`, stroke: "#d3d3d3", "stroke-width": 2}));
+        for (let n = 0; n < 3; n++) group.append(svgNode("path", {d: `M${col*size+15+n*12} ${header+row*size+44}l13 -24`, stroke: "var(--hatch)", "stroke-width": 2}));
       } else {
         const annotations = markers.get(k) || [];
         const descriptions = indices.map(i => `Step ${i + 1}: ${ep.frames[i].label}`);
@@ -435,9 +568,9 @@
         group.append(svgNode("title", {}, descriptions.join("\n")));
         const lineHeight = Math.min(14, (size - 8) / Math.max(1, annotations.length));
         annotations.forEach((item, i) => group.append(svgNode("text", {x: (col+.5)*size, y: header+row*size+14+i*lineHeight,
-          "data-map-label": item.kind, "text-anchor":"middle", fill: item.seen ? "#222" : "#777", "font-size":Math.min(11,lineHeight-2), "font-family":"system-ui"}, item.label)));
+          "data-map-label": item.kind, "text-anchor":"middle", fill: item.seen ? "var(--map-text)" : "var(--map-muted)", "font-size":Math.min(11,lineHeight-2), "font-family":"system-ui"}, item.label)));
         if (!route.has(k) && !annotations.length) group.append(svgNode("text", {x:(col+.5)*size,y:header+(row+.5)*size+4,
-          "data-map-label":"branch", "text-anchor":"middle",fill:"#777","font-size":12,"font-family":"system-ui"}, (branches.get(k)||[]).map(direction=>direction === "Up" ? "↑" : "↓").join(" ")));
+          "data-map-label":"branch", "text-anchor":"middle",fill:"var(--map-muted)","font-size":12,"font-family":"system-ui"}, (branches.get(k)||[]).map(direction=>direction === "Up" ? "↑" : "↓").join(" ")));
       }
       scene.append(group);
     }
@@ -451,16 +584,16 @@
         if (col+dx>=width || row-dy>=height || !floor.has(key(next)) || passages.has(edge(point,next))) continue;
         const x=(col+dx)*size,y=header+(row-dy)*size;
         const wall=svgNode("line",{x1:dx?x:col*size+1,y1:dx?header+row*size+1:y,x2:dx?x:(col+1)*size-1,y2:dx?header+(row+1)*size-1:y,
-          stroke:"#777","stroke-width":4,"data-passage-wall":true});
+          stroke:"var(--map-muted)","stroke-width":4,"data-passage-wall":true});
         wall.append(svgNode("title",{},"Wall: these cells are not connected"));scene.append(wall);
       }
     }
     const path = ep.frames.slice(0, frameIndex + 1).map(item => `${(item.coordinate[0]-startX+.5)*size},${header+(startY-item.coordinate[1]+.5)*size}`);
-    if (path.length > 1) scene.append(svgNode("polyline", {points:path.join(" "), fill:"none", stroke:"#587e76", "stroke-width":3, "stroke-opacity":.55, "stroke-linejoin":"miter", "clip-path":"url(#grid-clip)"}));
+    if (path.length > 1) scene.append(svgNode("polyline", {points:path.join(" "), fill:"none", stroke:"var(--trail)", "stroke-width":3, "stroke-opacity":.55, "stroke-linejoin":"miter", "clip-path":"url(#grid-clip)"}));
     const ax = (centerX+.5)*size, ay = header+(centerY+.5)*size;
     const agent = svgNode("g", {"data-agent":true});
-    agent.append(svgNode("circle", {cx:ax,cy:ay,r:16,fill:"#234f48",stroke:"#163e38","stroke-width":2}));
-    if (Number.isInteger(f.action)) agent.append(svgNode("path", {d:`M${ax-4} ${ay-6}l9 6 -9 6`,fill:"none",stroke:"#fff","stroke-width":2.5,"stroke-linecap":"square","stroke-linejoin":"miter",transform:`rotate(${[0,-90,180,90][f.action] ?? 0} ${ax} ${ay})`}));
+    agent.append(svgNode("circle", {cx:ax,cy:ay,r:16,fill:"var(--agent)",stroke:"var(--agent-stroke)","stroke-width":2}));
+    if (Number.isInteger(f.action)) agent.append(svgNode("path", {d:`M${ax-4} ${ay-6}l9 6 -9 6`,fill:"none",stroke:"var(--agent-arrow)","stroke-width":2.5,"stroke-linecap":"square","stroke-linejoin":"miter",transform:`rotate(${arrowAngle(f)} ${ax} ${ay})`}));
     scene.append(agent);
     const hasTrail = ep.frames.slice(0,frameIndex).some(item=>key(item.coordinate)!==key(f.coordinate));
     drawLegend(visibleKinds, hasTrail);
@@ -478,10 +611,10 @@
   }
   function renderMemory() {
     const ep = episode(), f = frame(), hits = retrievals();
-    const context = f.terminal ? [] : f.context_steps || [];
+    const context = contextSteps(f, frameIndex);
     text("context-count", ep.context ? `${context.length} / ${ep.context}` : "Unknown");
     renderSlots("context-bank", contextCapacity, new Map(context.map((step, slot) => [slot, tokenButton(step, "", null)])));
-    const entries = f.memory?.entries || [];
+    const entries = memoryEntries(f, frameIndex);
     text("memory-count", f.memory ? `${entries.length} / ${f.memory.capacity ?? memoryCapacity}` : "");
     text("memory-note", f.terminal ? "No memory read at the terminal frame." : !ep.memory_available ? ep.memory_note || "This model has no external kNN memory." : !entries.length ? "Empty: earlier observations are still inside the local context." : "Fixed memory slots. Select an entry to inspect its source observation.");
     renderSlots("memory-bank", memoryCapacity, new Map(entries.map(e => [e.slot, tokenButton(e.step, hits.has(e.step) ? "retrieved-token" : "memory-token", hits.get(e.step))])));
@@ -511,14 +644,18 @@
   }
   function render() {
     const ep=episode(), f=frame();
-    text("env-name", ep.adapter); text("scene-heading", ep.adapter === "AssociativeCorridor" ? "Associative corridor" : ep.adapter === "NoisyTMaze" ? "Noisy T-Maze" : "Passive T-Maze");
-    text("run-settings", `Length ${ep.world.corridor_length} · context ${ep.context ?? "unknown"}${data.parameters?.model ? ` · ${data.parameters.model} · ${data.parameters.heads} heads` : ""}`);
+    const sceneName = sceneNames[ep.adapter] || ep.adapter;
+    text("env-name", sceneName); text("scene-heading", sceneName);
+    text("map-note", ep.map.kind === "track" ? "The road shows the car, the priest zone and both flags; ticks mark earlier observations. The model receives only the observation below."
+      : ep.map.kind === "grid" ? "The map shows the whole layout and the path taken; the model receives only the observation below."
+      : "Camera follows the agent. The map shows the episode layout; the model receives only the observation below.");
+    text("run-settings", `${ep.world?.corridor_length ? `Length ${ep.world.corridor_length} · ` : ""}context ${ep.context ?? "unknown"}${data.parameters?.model ? ` · ${data.parameters.model} · ${data.parameters.heads} heads` : ""}`);
     const outcome = ep.success === true ? "Success" : ep.success === false ? "Failed" : "Incomplete";
     text("outcome", `${outcome} · return ${ep.episode_return ?? "unknown"}`); $("outcome").className=`badge ${ep.success === true ? "success" : ep.success === false ? "failure" : ""}`;
     text("provenance", `${data.source === "checkpoint_rollout" ? `Frozen checkpoint rollout · seed ${data.seed}` : "Recorded historical episode"}${data.note ? ` · ${data.note}` : ""}`);
-    text("coordinate", `x ${f.coordinate[0]} · y ${f.coordinate[1]}`);
+    text("coordinate", ep.map.kind === "track" ? `position ${number(f.coordinate[0])}` : `x ${f.coordinate[0]} · y ${f.coordinate[1]}${f.heading ? ` · facing ${f.heading}` : ""}`);
     text("step-label", f.terminal ? `Terminal · ${frameIndex} actions completed` : `Observation ${frameIndex+1} / ${ep.frames.filter(item=>!item.terminal).length}`);
-    text("action-label", f.terminal ? "Episode ended" : `Action: ${names[f.action] ?? "not recorded"}${f.epsilon > 0 ? ` · ε ${number(f.epsilon)}` : ""}`);
+    text("action-label", f.terminal ? "Episode ended" : `Action: ${actionName(f.action) ?? "not recorded"}${f.epsilon > 0 ? ` · ε ${number(f.epsilon)}` : ""}`);
     text("observation-label", f.label); text("observation", JSON.stringify(f.observation));
     text("reward", f.reward === undefined || f.reward === null ? "" : `Action reward ${number(f.reward)}`);
     text("world-state", JSON.stringify(f.world_state,null,2));
@@ -529,7 +666,7 @@
       const low=Math.min(0,...f.q_values), high=Math.max(...f.q_values), span=high-low || 1;
       f.q_values.forEach((q,i)=>{
         const row=node("div",undefined,`q-row ${f.action===i ? "chosen" : ""}`), track=node("div",undefined,"q-track"), fill=node("span"); fill.style.width=`${Math.max(1,(q-low)/span*100)}%`; track.append(fill);
-        row.append(node("span",names[i]),track,node("span",number(q),"mono")); $("q-values").append(row);
+        row.append(node("span",actionName(i)),track,node("span",number(q),"mono")); $("q-values").append(row);
       });
     }
     drawScene(); renderMemory(); writeHash();
@@ -538,7 +675,16 @@
     const url=URL.createObjectURL(blob), a=node("a"); a.href=url; a.download=filename; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   const filename=ext=>`${episode().adapter}-episode-${episode().id}-step-${frameIndex+1}.${ext}`;
-  const sceneBlob=()=>new Blob([new XMLSerializer().serializeToString($("scene"))],{type:"image/svg+xml;charset=utf-8"});
+  function sceneBlob() {
+    // Replace theme variables with the colors currently shown, so the file renders outside the page
+    const original = $("scene"), copy = original.cloneNode(true), sources = [original, ...original.querySelectorAll("*")], targets = [copy, ...copy.querySelectorAll("*")];
+    sources.forEach((source, i) => {
+      if (!source.getAttribute("style")?.includes("var(")) return;
+      const computed = getComputedStyle(source);
+      for (const property of ["fill", "stroke"]) if (source.style.getPropertyValue(property)) targets[i].style.setProperty(property, computed.getPropertyValue(property));
+    });
+    return new Blob([new XMLSerializer().serializeToString(copy)],{type:"image/svg+xml;charset=utf-8"});
+  }
   $("first").onclick=()=>{stop();go(0);}; $("previous").onclick=()=>{stop();go(frameIndex-1);}; $("next").onclick=()=>{stop();go(frameIndex+1);};
   $("timeline").oninput=event=>{stop();go(Number(event.target.value));};
   $("play").onclick=()=>{
@@ -548,7 +694,24 @@
   $("speed").onchange=()=>{if(timer){stop();$("play").click();}};
   $("experiment-select").onchange=selectExperiment;
   $("run-select").onchange=selectRun;
-  $("run-filter").oninput=selectExperiment; $("run-sort").onchange=selectExperiment;
+  // Theme: Auto follows the device; Light/Dark are kept in this browser
+  $("theme-select").value=document.documentElement.dataset.theme||"auto";
+  $("theme-select").onchange=event=>{
+    const theme=event.target.value;
+    if(theme==="auto")delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;
+    try{if(theme==="auto")localStorage.removeItem("viewer-theme");else localStorage.setItem("viewer-theme",theme);}catch{}
+  };
+  $("run-filter").oninput=selectExperiment;
+  // Phones: banks follow the screen width; swipe on the scene steps through frames
+  let resizeTimer=null;
+  new ResizeObserver(()=>{ if(!data)return; clearTimeout(resizeTimer); resizeTimer=setTimeout(()=>{prepareBanks();renderMemory();},100); }).observe($("workspace"));
+  let swipeStart=null;
+  $("scene").addEventListener("touchstart",event=>{swipeStart=event.touches[0]?{x:event.touches[0].clientX,y:event.touches[0].clientY}:null;},{passive:true});
+  $("scene").addEventListener("touchend",event=>{
+    const touch=event.changedTouches[0]; if(!swipeStart||!touch||!data)return;
+    const dx=touch.clientX-swipeStart.x, dy=touch.clientY-swipeStart.y; swipeStart=null;
+    if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)*1.5){stop();go(frameIndex+(dx<0?1:-1));}
+  }); $("run-sort").onchange=selectExperiment;
   $("previous-episode").onclick=()=>stepEpisode(-1); $("next-episode").onclick=()=>stepEpisode(1);
   $("next-failure").onclick=()=>stepEpisode(1,false); $("next-success").onclick=()=>stepEpisode(1,true);
   $("phase-select").onchange=selectPhase;

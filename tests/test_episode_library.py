@@ -73,7 +73,7 @@ class EpisodeLibraryTests(unittest.TestCase):
         other.mkdir(parents=True)
         with gzip.open(other / "train_trajectories.jsonl.gz", "wt") as file:
             file.write(
-                '{"event":"episode_start","world_state":{"adapter":"CarFlag"}}\n'
+                '{"event":"episode_start","world_state":{"adapter":"observation_only"}}\n'
             )
         self.library = EpisodeLibrary(self.root)
         self.catalog = self.library.catalog()
@@ -88,7 +88,7 @@ class EpisodeLibraryTests(unittest.TestCase):
     def test_unsupported_environments_are_listed(self) -> None:
         self.assertEqual(
             self.catalog["unsupported"],
-            [{"experiment": "other", "adapter": "CarFlag", "recordings": 1}],
+            [{"experiment": "other", "adapter": "observation_only", "recordings": 1}],
         )
 
     def test_attempts_are_labelled_separately(self) -> None:

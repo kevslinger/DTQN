@@ -1,6 +1,6 @@
 """Build a static copy of the episode viewer from exports, e.g. for GitHub Pages.
 
-The page needs no server: it reads exports.json and the export files next to it.
+The page needs no server: it reads catalog.json and loads one episode file at a time.
 Usage: python scripts/build_viewer_site.py --export results/episode-visualizations/X.json
 """
 
@@ -10,7 +10,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -21,13 +21,29 @@ DEFAULT_EXPORTS = Path("results/episode-visualizations")
 ASSETS = ("index.html", "viewer.js", "viewer.css")
 
 
+TASK_NAMES = {
+    "PassiveTMaze-v0": "Passive T-Maze",
+    "NoisyTMaze-v0": "Noisy T-Maze",
+    "AssociativeCorridor-v0": "Associative Corridor",
+    "DiscreteCarFlag-v0": "Car Flag",
+    "POMDP-hallway-episodic-v0": "Hallway",
+    "POMDP-heavenhell_3-episodic-v0": "HeavenHell",
+    "gv_memory.7x7.yaml": "GridVerse Memory 7x7",
+}
+
+
 def labelled(data: Dict[str, Any]) -> Dict[str, Any]:
     """Group published exports by task and name runs by model and seed."""
     parameters = data.get("parameters", {})
-    task = parameters.get("env", "Episodes")
-    if "corridor_length" in parameters and "TMaze" in task:
-        task += f" · corridor {parameters['corridor_length']}"
-    data["experiment"] = f"{task} · context {parameters.get('context', '?')}"
+    env = parameters.get("env", "Episodes")
+    task = TASK_NAMES.get(env, env)
+    if "TMaze" in env or "Corridor" in env:
+        task += f" · corridor {parameters.get('corridor_length', '?')}"
+    layers = parameters.get("layers")
+    context = parameters.get("context", "?")
+    data["experiment"] = f"{task} · context {context}" + (
+        f" · {layers} layers" if layers and parameters.get("model") != "DQN" else ""
+    )
     data["run"] = (
         f"{parameters.get('model', 'model')} · seed {parameters.get('training_seed', '?')}"
     )
@@ -35,6 +51,51 @@ def labelled(data: Dict[str, Any]) -> Dict[str, Any]:
     data.pop("model_path", None)
     data.pop("source_path", None)
     return data
+
+
+def site_catalog(exports: List[Path], output: Path) -> Dict[str, Any]:
+    """Write one file per episode and a catalog in the shape of /api/catalog."""
+    experiments: Dict[str, Dict[str, Any]] = {}
+    for path in exports:
+        data = labelled(read_export(path))
+        episodes = data.pop("episodes")
+        phase_id = path.stem
+        folder = output / "episodes" / phase_id
+        folder.mkdir(parents=True)
+        for episode in episodes:
+            write_viewer(
+                folder / f"{episode['id']}.json", {**data, "episodes": [episode]}
+            )
+        ids = sorted(int(episode["id"]) for episode in episodes)
+        experiment = experiments.setdefault(
+            data["experiment"],
+            {"id": data["experiment"], "label": data["experiment"], "runs": []},
+        )
+        experiment["runs"].append(
+            {
+                "id": data["run"],
+                "label": data["run"],
+                "training_seed": data.get("parameters", {}).get("training_seed"),
+                "phases": [
+                    {
+                        "id": phase_id,
+                        "phase": "eval",
+                        "label": "eval · checkpoint replay",
+                        "episodes": {
+                            "ids": ids,
+                            "min": ids[0],
+                            "max": ids[-1],
+                            "count": len(ids),
+                        },
+                        "outcomes": [
+                            [int(episode["id"]), bool(episode.get("success"))]
+                            for episode in episodes
+                        ],
+                    }
+                ],
+            }
+        )
+    return {"schema_version": 1, "experiments": list(experiments.values())}
 
 
 def main() -> int:
@@ -52,8 +113,7 @@ def main() -> int:
         parser.error("No exports found; create them with scripts/export_episode.py")
     if args.output_dir.exists():
         shutil.rmtree(args.output_dir)
-    data_dir = args.output_dir / "exports"
-    data_dir.mkdir(parents=True)
+    args.output_dir.mkdir(parents=True)
     for asset in ASSETS:
         shutil.copy(VIEWER_ROOT / asset, args.output_dir / asset)
     # Versioned asset URLs, so returning visitors never mix old and new files
@@ -65,12 +125,9 @@ def main() -> int:
     page.write_text(html, encoding="utf-8")
     # GitHub Pages would otherwise run Jekyll over the files
     (args.output_dir / ".nojekyll").touch()
-    listed = []
-    for path in exports:
-        write_viewer(data_dir / f"{path.stem}.json", labelled(read_export(path)))
-        listed.append(f"exports/{path.stem}.json")
-    (args.output_dir / "exports.json").write_text(json.dumps(listed, indent=1) + "\n")
-    print(f"Wrote {args.output_dir} with {len(listed)} export(s)")
+    catalog = site_catalog(exports, args.output_dir)
+    (args.output_dir / "catalog.json").write_text(json.dumps(catalog) + "\n")
+    print(f"Wrote {args.output_dir} with {len(exports)} export(s)")
     return 0
 
 

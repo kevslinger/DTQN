@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Local, step-by-step DTQN episode and memory inspection.">
   <title>DTQN · Episode viewer</title>
+  <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="viewer.css">
+  <script>try{const theme=localStorage.getItem("viewer-theme");if(theme==="light"||theme==="dark")document.documentElement.dataset.theme=theme;}catch{}</script>
 </head>
 <body>
   <header class="app-header">
     <h1>DTQN · Episode viewer</h1>
-    <div class="header-actions"><a id="library-link" class="button" href="/">Browse saved runs</a><label class="button file-button">Open episode JSON<input id="file-input" type="file" accept=".json,application/json"></label></div>
+    <div class="header-actions"><label class="theme-label" for="theme-select">Theme<select id="theme-select"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label><a id="library-link" class="button" href="/">Browse saved runs</a><label class="button file-button">Open episode JSON<input id="file-input" type="file" accept=".json,application/json"></label></div>
   </header>
   <main>
     <div id="message" role="status" aria-live="polite"></div>
@@ -43,7 +45,7 @@
         <div class="main-column">
           <section class="panel scene-panel">
             <div class="panel-heading"><h2 id="scene-heading">Corridor</h2><span id="coordinate" class="mono"></span></div>
-            <p class="muted map-note">Camera follows the agent. The map shows the episode layout; the model receives only the observation below.</p>
+            <p id="map-note" class="muted map-note">Camera follows the agent. The map shows the episode layout; the model receives only the observation below.</p>
             <div id="scene-container"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Episode corridor"></svg></div>
             <div id="scene-legend" class="legend" role="list" aria-label="Key for the visible map"></div>
             <div class="transport">

@@ -25,10 +25,47 @@ def json_safe(value: Any) -> Any:
     return repr(value)
 
 
+# gym_pomdps models, told apart by their number of states
+POMDP_ADAPTERS = {60: "Hallway", 28: "HeavenHell"}
+
+
+def _gridverse_state(base: Any) -> Dict[str, Any]:
+    try:
+        state = base.outer_env.inner_env.state
+    except (AttributeError, RuntimeError):
+        return {}
+    grid = state.grid
+    cells = []
+    for y in range(grid.shape.height):
+        row = []
+        for x in range(grid.shape.width):
+            cell = grid[(y, x)]
+            color = getattr(cell, "color", None)
+            name = type(cell).__name__
+            row.append(
+                f"{name}:{color.name}" if color and color.name != "NONE" else name
+            )
+        cells.append(row)
+    agent = state.agent
+    return {
+        "grid": cells,
+        "agent": [agent.position.y, agent.position.x, agent.orientation.name],
+    }
+
+
 def world_state(env: Any) -> Dict[str, Any]:
     """Read existing fields only: no reset, step, render, or random calls."""
     base = env.unwrapped
     name = type(base).__name__
+    if name == "POMDP" and len(base.model.states) in POMDP_ADAPTERS:
+        # The state is -1 once an episode has ended
+        state = getattr(base, "state", None)
+        return {
+            "adapter": POMDP_ADAPTERS[len(base.model.states)],
+            "state": None if state is None else int(state),
+        }
+    if name == "GymEnvironment" and hasattr(base, "outer_env"):
+        return {"adapter": "GridVerse", **_gridverse_state(base)}
     fields = {
         "PassiveTMaze": ("x", "y", "time_step", "goal_y", "corridor_length"),
         "NoisyTMaze": ("x", "y", "time_step", "goal_y", "corridor_length"),
