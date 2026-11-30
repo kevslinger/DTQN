@@ -320,7 +320,9 @@ footer { color: var(--muted); font-size: .8rem; margin: 20px 0; }
 }
 
 .run-tools { display: flex; gap: 6px; margin-bottom: 6px; }
-.run-tools input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
+/* The sort menu keeps its own width; the filter takes the rest of the row */
+.browser-controls .run-tools select { width: auto; flex: 0 0 auto; }
+.run-tools input { flex: 1; min-width: 7rem; padding: 6px 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
 .episode-nav { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .episode-nav button { padding: 4px 8px; font-size: 0.85em; }
 
