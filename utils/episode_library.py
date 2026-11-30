@@ -25,7 +25,12 @@ class UnsupportedRecording(ValueError):
 
 
 def read_export(path: Path) -> Dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
+    # Archived exports are gzip-compressed JSON (.json.gz)
+    if path.suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8") as file:
+            text = file.read()
+    else:
+        text = path.read_text(encoding="utf-8")
     if path.suffix == ".html":
         marker = '<script id="episode-data" type="application/json">'
         text = text.split(marker, 1)[1].split("</script>", 1)[0]

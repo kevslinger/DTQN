@@ -18,6 +18,8 @@ from utils.episode_library import read_export  # noqa: E402
 from utils.episode_viewer import VIEWER_ROOT, write_viewer  # noqa: E402
 
 DEFAULT_EXPORTS = Path("results/episode-visualizations")
+# Archived checkpoint replays (versioned, not published by default)
+ARCHIVED_REPLAYS = Path("episodes/checkpoint-replays")
 ASSETS = ("index.html", "viewer.js", "viewer.css")
 
 
@@ -59,7 +61,7 @@ def site_catalog(exports: List[Path], output: Path) -> Dict[str, Any]:
     for path in exports:
         data = labelled(read_export(path))
         episodes = data.pop("episodes")
-        phase_id = path.stem
+        phase_id = path.name.removesuffix(".gz").removesuffix(".json")
         folder = output / "episodes" / phase_id
         folder.mkdir(parents=True)
         for episode in episodes:
@@ -67,31 +69,38 @@ def site_catalog(exports: List[Path], output: Path) -> Dict[str, Any]:
                 folder / f"{episode['id']}.json", {**data, "episodes": [episode]}
             )
         ids = sorted(int(episode["id"]) for episode in episodes)
+        phase = episodes[0].get("phase", "eval")
+        replay = data.get("source") == "checkpoint_rollout"
         experiment = experiments.setdefault(
             data["experiment"],
             {"id": data["experiment"], "label": data["experiment"], "runs": []},
         )
-        experiment["runs"].append(
-            {
+        # One run per model and seed, with a phase per published export
+        run = next((r for r in experiment["runs"] if r["id"] == data["run"]), None)
+        if run is None:
+            run = {
                 "id": data["run"],
                 "label": data["run"],
                 "training_seed": data.get("parameters", {}).get("training_seed"),
-                "phases": [
-                    {
-                        "id": phase_id,
-                        "phase": "eval",
-                        "label": "eval · checkpoint replay",
-                        "episodes": {
-                            "ids": ids,
-                            "min": ids[0],
-                            "max": ids[-1],
-                            "count": len(ids),
-                        },
-                        "outcomes": [
-                            [int(episode["id"]), bool(episode.get("success"))]
-                            for episode in episodes
-                        ],
-                    }
+                "phases": [],
+            }
+            experiment["runs"].append(run)
+        run["phases"].append(
+            {
+                "id": phase_id,
+                "phase": phase,
+                "label": f"{phase} · checkpoint replay"
+                if replay
+                else f"{phase} · first, middle and last episodes",
+                "episodes": {
+                    "ids": ids,
+                    "min": ids[0],
+                    "max": ids[-1],
+                    "count": len(ids),
+                },
+                "outcomes": [
+                    [int(episode["id"]), bool(episode.get("success"))]
+                    for episode in episodes
                 ],
             }
         )
