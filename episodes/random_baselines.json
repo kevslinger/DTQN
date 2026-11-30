@@ -1,0 +1,23 @@
+{
+ "PassiveTMaze-v0": {
+  "success": 0.0,
+  "return": -0.9715999999999999,
+  "guess": 0.5
+ },
+ "POMDP-hallway-episodic-v0": {
+  "success": 0.34,
+  "return": 0.34
+ },
+ "POMDP-heavenhell_3-episodic-v0": {
+  "success": 0.45,
+  "return": 0.044
+ },
+ "gv_memory.7x7.yaml": {
+  "success": 0.286,
+  "return": -5.4633000000000065
+ },
+ "DiscreteCarFlag-v0": {
+  "success": 0.36,
+  "return": 0.046
+ }
+}

@@ -16,11 +16,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from utils.episode_library import read_export  # noqa: E402
 from utils.episode_viewer import VIEWER_ROOT, write_viewer  # noqa: E402
+from utils.site_results import load_baselines, load_records, summarize  # noqa: E402
 
 DEFAULT_EXPORTS = Path("results/episode-visualizations")
 # Archived checkpoint replays (versioned, not published by default)
 ARCHIVED_REPLAYS = Path("episodes/checkpoint-replays")
 ASSETS = ("index.html", "viewer.js", "viewer.css")
+RESULTS_ASSETS = ("results.html", "results.js")
+DEFAULT_BASELINES = Path("episodes/random_baselines.json")
 
 
 TASK_NAMES = {
@@ -110,6 +113,40 @@ def site_catalog(exports: List[Path], output: Path) -> Dict[str, Any]:
     return {"schema_version": 1, "experiments": list(experiments.values())}
 
 
+def link_results(results: Dict[str, Any], catalog: Dict[str, Any]) -> None:
+    """Point each configuration to its published episodes, when there are any."""
+    runs = {
+        (experiment["id"], run["id"])
+        for experiment in catalog["experiments"]
+        for run in experiment["runs"]
+    }
+    for task in results["tasks"]:
+        for config in task["configurations"]:
+            parameters = {
+                "env": task["env"],
+                "corridor_length": int(task["id"].split("|")[1]),
+                "context": config["context"],
+                "layers": config["layers"],
+                "model": config["model"],
+                "training_seed": 1,
+            }
+            experiment = labelled({"parameters": parameters})["experiment"]
+            for suffix in (" · memory reads", ""):
+                run = f"{config['model']} · seed 1"
+                if (experiment + suffix, run) in runs:
+                    config["episodes"] = {"e": experiment + suffix, "r": run}
+                    break
+
+
+def versioned(page: Path, assets: List[str]) -> None:
+    # Versioned asset URLs, so returning visitors never mix old and new files
+    html = page.read_text(encoding="utf-8")
+    for asset in assets:
+        digest = hashlib.sha256((VIEWER_ROOT / asset).read_bytes()).hexdigest()[:10]
+        html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
+    page.write_text(html, encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -119,6 +156,13 @@ def main() -> int:
         help=f"Export to publish (default: every .json in {DEFAULT_EXPORTS})",
     )
     parser.add_argument("--output-dir", type=Path, default=Path("site"))
+    parser.add_argument(
+        "--results-dir",
+        type=Path,
+        action="append",
+        help="Experiment directory with raw/ records (e.g. results/v2); adds the Results page",
+    )
+    parser.add_argument("--baselines", type=Path, default=DEFAULT_BASELINES)
     args = parser.parse_args()
     exports = args.export or sorted(DEFAULT_EXPORTS.glob("*.json"))
     if not exports:
@@ -128,16 +172,20 @@ def main() -> int:
     args.output_dir.mkdir(parents=True)
     for asset in ASSETS:
         shutil.copy(VIEWER_ROOT / asset, args.output_dir / asset)
-    # Versioned asset URLs, so returning visitors never mix old and new files
-    page = args.output_dir / "index.html"
-    html = page.read_text(encoding="utf-8")
-    for asset in ("viewer.js", "viewer.css"):
-        digest = hashlib.sha256((VIEWER_ROOT / asset).read_bytes()).hexdigest()[:10]
-        html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
-    page.write_text(html, encoding="utf-8")
+    versioned(args.output_dir / "index.html", ["viewer.js", "viewer.css"])
     # GitHub Pages would otherwise run Jekyll over the files
     (args.output_dir / ".nojekyll").touch()
     catalog = site_catalog(exports, args.output_dir)
+    if args.results_dir:
+        results = summarize(
+            load_records(args.results_dir), load_baselines(args.baselines)
+        )
+        link_results(results, catalog)
+        (args.output_dir / "results.json").write_text(json.dumps(results) + "\n")
+        for asset in RESULTS_ASSETS:
+            shutil.copy(VIEWER_ROOT / asset, args.output_dir / asset)
+        versioned(args.output_dir / "results.html", ["results.js", "viewer.css"])
+        catalog["has_results"] = True
     (args.output_dir / "catalog.json").write_text(json.dumps(catalog) + "\n")
     print(f"Wrote {args.output_dir} with {len(exports)} export(s)")
     return 0

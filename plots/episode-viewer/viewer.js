@@ -290,6 +290,7 @@
     // Published copy (e.g. GitHub Pages): a catalog, then one file per episode on demand
     const catalog = await fetchFresh("catalog.json");
     staticLibrary = true;
+    $("results-link").hidden = !catalog.has_results;
     for (const experiment of catalog.experiments) for (const run of experiment.runs) for (const phase of run.phases) if (phase.outcomes) outcomes.set(phase.id, phase.outcomes);
     setLibrary(catalog, false);
     $("library-link").hidden = true; $("refresh-library").hidden = true;

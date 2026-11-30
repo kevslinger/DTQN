@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Interactive comparison of DTQN, DTQN-kNN and baselines on every environment.">
+  <title>DTQN · Results</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="viewer.css">
+  <script>try{const theme=localStorage.getItem("viewer-theme");if(theme==="light"||theme==="dark")document.documentElement.dataset.theme=theme;}catch{}</script>
+</head>
+<body>
+  <header class="app-header">
+    <h1>DTQN · Results</h1>
+    <div class="header-actions"><label class="theme-label" for="theme-select">Theme<select id="theme-select"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label><a class="button" href="index.html">Episodes</a></div>
+  </header>
+  <main class="results-page">
+    <div id="message" role="status" aria-live="polite"></div>
+    <p class="muted results-intro">Final evaluation success (or normalized return) of each model on every environment, over training seeds. Dots are seeds, bars are 95% bootstrap intervals over seeds, the dashed line is a uniformly random policy. Hover or tap for details; open a model's episodes from the list.</p>
+    <nav id="task-chips" class="chips" aria-label="Environment"></nav>
+    <section class="results-controls" aria-label="Chart options">
+      <div class="segmented" role="group" aria-label="View"><button type="button" data-view="final">Final</button><button type="button" data-view="curve">Learning curve</button></div>
+      <div class="segmented" role="group" aria-label="Metric"><button type="button" data-metric="success">Success</button><button type="button" data-metric="return">Return</button></div>
+      <label class="check"><input id="show-random" type="checkbox" checked> Random policy</label>
+    </section>
+    <div class="results-layout">
+      <section class="panel chart-panel">
+        <p id="reading" class="reading"></p>
+        <div class="chart-wrap"><svg id="chart" xmlns="http://www.w3.org/2000/svg" role="img"></svg><div id="tooltip" class="chart-tooltip" hidden></div></div>
+      </section>
+      <aside class="panel">
+        <div class="panel-heading"><h2>Models</h2><span class="mono" id="config-count"></span></div>
+        <div id="config-list" class="config-list"></div>
+      </aside>
+    </div>
+    <footer id="data-note"></footer>
+  </main>
+  <script src="results.js"></script>
+</body>
+</html>
