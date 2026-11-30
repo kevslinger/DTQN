@@ -33,7 +33,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 
-class PassiveTMaze(gym.Env):  # type: ignore[type-arg]
+class PassiveTMaze(gym.Env):  # type: ignore[type-arg, misc, unused-ignore]
     """Remember an initial cue and navigate to its branch within L + 1 steps.
 
     Actions are right, up, left, down (0, 1, 2, 3). Observations are [0, cue]
@@ -63,7 +63,7 @@ class PassiveTMaze(gym.Env):  # type: ignore[type-arg]
         return [seed]
 
     # Keep the legacy reset API used by this runner and Gym 0.18.
-    def reset(self) -> NDArray[np.float32]:  # type: ignore[override]
+    def reset(self) -> NDArray[np.float32]:  # type: ignore[override, unused-ignore]
         self.x = self.y = self.time_step = 0
         self.goal_y = int(self._rng.choice([-1, 1]))
         self._done = False

@@ -1,4 +1,4 @@
-from typing import Mapping, Union
+from typing import Any, Mapping, Union
 
 import gym
 import numpy as np
@@ -32,7 +32,7 @@ def make_env(
     *,
     noise_level: float = 0.5,
     noise_std: float = 0.1,
-) -> GymEnvironment:
+) -> Any:
     """Makes a GV gym environment."""
     try:
         print("Loading using gym.make")

@@ -7,7 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 
-class AssociativeCorridor(gym.Env):  # type: ignore[type-arg]
+class AssociativeCorridor(gym.Env):  # type: ignore[type-arg, misc, unused-ignore]
     """Write and use each of four instructions once, with interleaving allowed.
 
     Observations are [A, B, C, D, is_query, direction]. Directions are +/-1
@@ -42,7 +42,7 @@ class AssociativeCorridor(gym.Env):  # type: ignore[type-arg]
         self._rng = np.random.default_rng(seed)
         return [seed]
 
-    def reset(self) -> NDArray[np.float32]:  # type: ignore[override]
+    def reset(self) -> NDArray[np.float32]:  # type: ignore[override, unused-ignore]
         # The final position is included, so the last action is always a query.
         positions = np.append(
             self._rng.choice(self.corridor_length - 1, size=7, replace=False),

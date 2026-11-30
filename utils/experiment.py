@@ -59,7 +59,7 @@ def make_environment(config: RunConfig) -> Tuple[Any, int]:
     )
     try:
         if config.max_episode_steps > 0:
-            env = TimeLimit(  # type: ignore[no-untyped-call]
+            env = TimeLimit(  # type: ignore[no-untyped-call, unused-ignore]
                 env, max_episode_steps=config.max_episode_steps
             )
         horizon = env_processing.get_env_max_steps(env)
