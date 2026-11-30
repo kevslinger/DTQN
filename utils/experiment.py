@@ -356,9 +356,7 @@ def load_policy(model_path: Path, device: str) -> Tuple[Any, Any, Dict[str, Any]
         raise
 
 
-def evaluate_episodes(
-    agent: Any, env: Any, count: int, seed: int, output: Path
-) -> Dict[str, Any]:
+def seed_evaluation(agent: Any, env: Any, seed: int) -> None:
     # Reseed AFTER agent construction's observation-space probes. The first eval
     # episode then comes from exactly eval_seed for every independent train seed.
     set_global_seed(seed)
@@ -366,6 +364,12 @@ def evaluate_episodes(
     env.action_space.seed(seed)
     env.observation_space.seed(seed)
     agent.eval_on()
+
+
+def evaluate_episodes(
+    agent: Any, env: Any, count: int, seed: int, output: Path
+) -> Dict[str, Any]:
+    seed_evaluation(agent, env, seed)
     successes, total_reward, total_length = 0, 0.0, 0
     with TrajectoryWriter(output / "eval_trajectories.jsonl.gz") as trace, RecordCSV(
         output / "eval_episodes.csv",

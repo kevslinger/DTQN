@@ -10,7 +10,18 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 
-from utils.episode_viewer import SUPPORTED, load_trajectory
+from utils.episode_viewer import SUPPORTED, episodes_from_events
+
+# Trajectory files kept indexed in memory; each is decompressed once
+INDEXED_FILES = 4
+
+
+class UnsupportedRecording(ValueError):
+    """A recording of an environment the viewer cannot draw."""
+
+    def __init__(self, adapter: str) -> None:
+        super().__init__(f"Environment not supported by the viewer: {adapter}")
+        self.adapter = adapter
 
 
 def read_export(path: Path) -> Dict[str, Any]:
@@ -42,6 +53,53 @@ def _summaries(path: str, mtime: int, size: int) -> Dict[str, Any]:
     return stats
 
 
+@lru_cache(maxsize=INDEXED_FILES)
+def _trace_index(
+    path: str, mtime: int, size: int
+) -> Tuple[Dict[Tuple[str, int], List[str]], Optional[str]]:
+    """Raw event lines per (phase, episode), from one pass over the file.
+
+    A file cut short by an interrupted run keeps the episodes read before the
+    cut and reports where it stopped.
+    """
+    index: Dict[Tuple[str, int], List[str]] = {}
+    opener = gzip.open if path.endswith(".gz") else open
+    truncated = None
+    try:
+        with opener(path, "rt", encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                key = (event.get("phase", ""), int(event.get("episode", -1)))
+                index.setdefault(key, []).append(line)
+    except (EOFError, OSError, json.JSONDecodeError) as error:
+        truncated = f"Recording is cut short ({error.__class__.__name__})"
+    return index, truncated
+
+
+@lru_cache(maxsize=256)
+def _final_success(path: str, mtime: int, size: int) -> Optional[float]:
+    """Success rate at the last evaluation step of a grid run's raw records."""
+    with Path(path).open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    if not rows or "step" not in rows[0] or "success" not in rows[0]:
+        return None
+    last = max(int(row["step"]) for row in rows)
+    final = [_succeeded(row["success"]) for row in rows if int(row["step"]) == last]
+    return float(sum(final)) / len(final)
+
+
+def _succeeded(value: Optional[str]) -> bool:
+    # Grid records write 0/1, episode logs True/False
+    return str(value).strip().lower() in {"1", "true", "1.0"}
+
+
+def _stat_key(path: Path) -> Tuple[str, int, int]:
+    stat = path.stat()
+    return str(path), stat.st_mtime_ns, stat.st_size
+
+
 @dataclass
 class Recording:
     path: Path
@@ -51,6 +109,7 @@ class Recording:
     parameters: Dict[str, Any]
     bounds: Dict[str, Any]
     exported: bool = False
+    summary: Optional[Path] = None
 
 
 class EpisodeLibrary:
@@ -86,13 +145,14 @@ class EpisodeLibrary:
         opener = gzip.open if path.suffix == ".gz" else open
         with opener(path, "rt", encoding="utf-8") as stream:
             first = json.loads(next(stream))
-        if first.get("world_state", {}).get("adapter") not in SUPPORTED:
-            return []
+        adapter = first.get("world_state", {}).get("adapter")
+        if adapter not in SUPPORTED:
+            raise UnsupportedRecording(str(adapter))
         prefix = "eval" if path.name.startswith("eval_") else "train"
         summary = path.parent / f"{prefix}_episodes.csv"
-        if summary.is_file() and summary.resolve().is_relative_to(self.root):
-            stat = summary.stat()
-            stats = _summaries(str(summary), stat.st_mtime_ns, stat.st_size)
+        has_summary = summary.is_file() and summary.resolve().is_relative_to(self.root)
+        if has_summary:
+            stats = _summaries(*_stat_key(summary))
         else:
             stats = {}
             with opener(path, "rt", encoding="utf-8") as stream:
@@ -103,7 +163,15 @@ class EpisodeLibrary:
         experiment, run = self.layout(path)
         parameters = self.parameters(path.parent)
         return [
-            Recording(path, phase, experiment, run, parameters, bounds)
+            Recording(
+                path,
+                phase,
+                experiment,
+                run,
+                parameters,
+                bounds,
+                summary=summary if has_summary else None,
+            )
             for phase, bounds in stats.items()
             if bounds["count"]
         ]
@@ -137,6 +205,7 @@ class EpisodeLibrary:
         experiments: Dict[str, Any] = {}
         recordings: Dict[str, Recording] = {}
         skipped: List[str] = []
+        unsupported: Dict[Tuple[str, str], int] = {}
         paths = sorted(self.root.rglob("*_trajectories.jsonl*"))
         exports = self.root / "episode-visualizations"
         if exports.is_dir():
@@ -152,6 +221,10 @@ class EpisodeLibrary:
                     if path.suffix in {".html", ".json"}
                     else self.trace_recordings(path)
                 )
+            except UnsupportedRecording as error:
+                bucket = (self.layout(path)[0], error.adapter)
+                unsupported[bucket] = unsupported.get(bucket, 0) + 1
+                continue
             except (OSError, ValueError, KeyError, IndexError, StopIteration, EOFError):
                 skipped.append(str(path.relative_to(self.root)))
                 continue
@@ -172,8 +245,19 @@ class EpisodeLibrary:
                     label = f"{item.parameters.get('model', '?')}, seed {item.parameters.get('training_seed', '?')} · {label}"
                 run = experiment["runs"].setdefault(
                     item.run,
-                    {"id": item.run, "label": label, "phases": [], "modified": 0},
+                    {
+                        "id": item.run,
+                        "label": label,
+                        "phases": [],
+                        "modified": 0,
+                        "success": self.run_success(item.run),
+                    },
                 )
+                # An interrupted attempt may lack metadata; name the run after one that has it
+                if item.parameters and not run.get("named"):
+                    run["label"], run["named"] = label, True
+                    for field in ("model", "training_seed"):
+                        run[field] = item.parameters.get(field)
                 run["modified"] = max(run["modified"], modified)
                 identity = str(path.relative_to(self.root)) + ":" + item.phase
                 key = hashlib.sha256(identity.encode()).hexdigest()[:20]
@@ -182,7 +266,7 @@ class EpisodeLibrary:
                     f" · {path.stem} (export)"
                     if item.exported
                     else f" · {path.parent.name}"
-                    if path.parent.name.startswith(("train-", "eval-"))
+                    if path.parent.name.startswith(("train-", "eval-", "attempt-"))
                     else ""
                 )
                 run["phases"].append(
@@ -202,6 +286,7 @@ class EpisodeLibrary:
                 experiment["runs"].values(), key=lambda r: r["modified"], reverse=True
             )
             for run in experiment["runs"]:
+                run.pop("named", None)
                 run["phases"].sort(
                     key=lambda p: (
                         p["source"] == "export",
@@ -211,27 +296,81 @@ class EpisodeLibrary:
                 )
         with self.lock:
             self.recordings = recordings
-        return {"schema_version": 1, "experiments": ordered, "skipped": skipped}
+        return {
+            "schema_version": 1,
+            "experiments": ordered,
+            "skipped": skipped,
+            "unsupported": [
+                {"experiment": experiment, "adapter": adapter, "recordings": count}
+                for (experiment, adapter), count in sorted(unsupported.items())
+            ],
+        }
 
-    def episode(self, recording_id: str, episode: int) -> Dict[str, Any]:
+    def run_success(self, run: str) -> Optional[float]:
+        """Final evaluation success of a grid run: <exp>/raw/<run_id>.csv."""
+        parts = run.split("/")
+        if len(parts) < 2 or parts[-2] != "runs":
+            return None
+        raw = self.root.joinpath(*parts[:-2], "raw", f"{parts[-1]}.csv")
+        if not raw.is_file() or not raw.resolve().is_relative_to(self.root):
+            return None
+        try:
+            return _final_success(*_stat_key(raw))
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def _recording(self, recording_id: str) -> Recording:
         with self.lock:
             item = self.recordings.get(recording_id)
         if item is None:
             raise KeyError("Recording not found; refresh the run list")
         if not item.path.resolve().is_relative_to(self.root):
             raise KeyError("Recording is outside the results directory")
+        return item
+
+    def outcomes(self, recording_id: str) -> List[Tuple[int, bool]]:
+        """(episode, success) for every saved episode of one recording phase."""
+        item = self._recording(recording_id)
+        if item.exported:
+            data = read_export(item.path)
+            return sorted(
+                (int(ep["id"]), bool(ep.get("success")))
+                for ep in data["episodes"]
+                if ep.get("phase", "eval") == item.phase and "success" in ep
+            )
+        if item.summary is not None:
+            with item.summary.open(newline="", encoding="utf-8") as file:
+                return sorted(
+                    (int(row["episode"]), _succeeded(row.get("success")))
+                    for row in csv.DictReader(file)
+                    if row["phase"] == item.phase
+                )
+        return []
+
+    def episode(self, recording_id: str, episode: int) -> Dict[str, Any]:
+        item = self._recording(recording_id)
         if episode < item.bounds["min"] or episode > item.bounds["max"]:
             raise KeyError("Episode number is outside this phase")
-        stat = item.path.stat()
-        data = self._episode(
-            str(item.path),
-            item.phase,
-            episode,
-            item.exported,
-            item.parameters.get("context"),
-            stat.st_mtime_ns,
-            stat.st_size,
-        )
+        if item.exported:
+            data = self._export_episode(*_stat_key(item.path), item.phase, episode)
+        else:
+            with self.lock:
+                # One decompression per file; concurrent requests wait for it
+                index, truncated = _trace_index(*_stat_key(item.path))
+            lines = index.get((item.phase, episode))
+            if not lines:
+                raise ValueError(truncated or "Episode not found in this recording")
+            data = {
+                "schema_version": 1,
+                "source": "recorded_trajectory",
+                "source_path": str(item.path),
+                "episodes": episodes_from_events(
+                    (json.loads(line) for line in lines),
+                    [episode],
+                    item.phase,
+                    item.parameters.get("context"),
+                ),
+            }
         return {
             **data,
             "experiment": item.experiment,
@@ -242,23 +381,15 @@ class EpisodeLibrary:
 
     @staticmethod
     @lru_cache(maxsize=32)
-    def _episode(
-        path: str,
-        phase: str,
-        episode: int,
-        exported: bool,
-        context: Optional[int],
-        mtime: int,
-        size: int,
+    def _export_episode(
+        path: str, mtime: int, size: int, phase: str, episode: int
     ) -> Dict[str, Any]:
-        if exported:
-            data = read_export(Path(path))
-            matches = [
-                ep
-                for ep in data["episodes"]
-                if ep.get("phase", "eval") == phase and ep["id"] == episode
-            ]
-            if not matches:
-                raise KeyError("Episode is not included in this export")
-            return {**data, "episodes": matches}
-        return load_trajectory(Path(path), [episode], phase, context)
+        data = read_export(Path(path))
+        matches = [
+            ep
+            for ep in data["episodes"]
+            if ep.get("phase", "eval") == phase and ep["id"] == episode
+        ]
+        if not matches:
+            raise KeyError("Episode is not included in this export")
+        return {**data, "episodes": matches}

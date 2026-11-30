@@ -47,6 +47,10 @@ def viewer_handler(library: EpisodeLibrary) -> Type[BaseHTTPRequestHandler]:
             try:
                 if request.path == "/api/catalog":
                     self.json_reply(200, library.catalog())
+                elif request.path == "/api/outcomes":
+                    query = parse_qs(request.query)
+                    outcomes = library.outcomes(query["recording"][0])
+                    self.json_reply(200, {"episodes": outcomes})
                 elif request.path == "/api/episode":
                     query = parse_qs(request.query)
                     data = library.episode(
@@ -69,7 +73,7 @@ def viewer_handler(library: EpisodeLibrary) -> Type[BaseHTTPRequestHandler]:
                             asset[1] + "; charset=utf-8",
                         )
             except KeyError as error:
-                self.json_reply(404, {"error": str(error).strip("'")})
+                self.json_reply(400, {"error": f"Missing or unknown {error}"})
             except (OSError, ValueError, EOFError) as error:
                 self.json_reply(400, {"error": str(error)})
 

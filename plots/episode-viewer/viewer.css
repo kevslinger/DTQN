@@ -157,3 +157,8 @@ footer { color: var(--muted); font-size: .8rem; margin: 20px 0; }
   .speed-label { margin: 6px 0 0; }
   .timeline-label { flex-wrap: wrap; }
 }
+
+.run-tools { display: flex; gap: 6px; margin-bottom: 6px; }
+.run-tools input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid #aaa; background: #fff; color: var(--text); }
+.episode-nav { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.episode-nav button { padding: 4px 8px; font-size: 0.85em; }

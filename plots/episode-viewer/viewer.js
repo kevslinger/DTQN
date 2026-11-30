@@ -14,6 +14,16 @@
   let memoryCapacity = 0, contextCapacity = 0;
   let library = null, liveLibrary = false, requestNumber = 0, pendingRequest = null;
   const embeddedRecordings = new Map();
+  // Episode outcomes per phase, the view restored from the URL, and autoplay on load
+  const outcomes = new Map();
+  let restoring = null, autoplay = true;
+  const readHash = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+  function writeHash() {
+    const phase = currentPhase();
+    if (!data || !phase) return;
+    const state = new URLSearchParams({e: $("experiment-select").value, r: $("run-select").value, p: phase.id, ep: episode().id, f: frameIndex});
+    history.replaceState(null, "", `#${state}`);
+  }
   const episode = () => data.episodes[episodeIndex];
   const frame = () => episode().frames[frameIndex];
   const text = (id, value) => { $(id).textContent = value; };
@@ -52,6 +62,10 @@
     if (episodeIndex < 0) throw new Error("Episode is not included in this recording.");
     $("empty").hidden = true; $("workspace").hidden = false;
     text("message", ""); prepareBanks(); prepareHeads(); render();
+    const frameToRestore = restoring && Number(restoring.ep) === selectedEpisode ? Number(restoring.f) : null;
+    restoring = null;
+    if (Number.isInteger(frameToRestore) && frameToRestore > 0) go(frameToRestore);
+    else if (autoplay) $("play").click();
   }
   const currentExperiment = () => library?.experiments.find(item => item.id === $("experiment-select").value);
   const currentRun = () => currentExperiment()?.runs.find(item => item.id === $("run-select").value);
@@ -67,7 +81,19 @@
     library = value; liveLibrary = live;
     $("refresh-library").hidden = !live; $("library-link").hidden = live;
     options("experiment-select", library.experiments);
-    text("library-note", live ? "Saved recordings · episodes load on demand. Checkpoint exports are labeled separately in Phase." : "This file contains a selected export. Browse saved runs to access the complete recordings.");
+    const hidden = (library.unsupported || []).map(item => `${item.experiment}: ${item.recordings} × ${item.adapter}`);
+    text("library-note", (live ? "Saved recordings · episodes load on demand. Checkpoint exports are labeled separately in Phase." : "Selected exported episodes.") + (hidden.length ? ` Not viewable (environment not supported): ${hidden.join("; ")}.` : ""));
+    restoring = readHash();
+    if (library.experiments.some(item => item.id === restoring.e)) {
+      $("experiment-select").value = restoring.e;
+      const run = currentExperiment().runs.find(item => item.id === restoring.r);
+      if (run) {
+        options("run-select", visibleRuns()); $("run-select").value = run.id;
+        options("phase-select", run.phases);
+        if (run.phases.some(item => item.id === restoring.p)) { $("phase-select").value = restoring.p; selectPhase(); return; }
+      }
+    }
+    restoring = null;
     if (!library.experiments.length) {
       options("run-select", []); options("phase-select", []); $("episode-number").disabled = true;
       $("workspace").hidden = true; $("empty").hidden = false;
@@ -75,8 +101,21 @@
     }
     selectExperiment();
   }
+  function visibleRuns() {
+    const words = $("run-filter").value.toLowerCase().split(/\s+/).filter(Boolean);
+    const runs = (currentExperiment()?.runs || []).filter(run => words.every(word => `${run.label} ${run.id}`.toLowerCase().includes(word)));
+    const sort = $("run-sort").value;
+    if (sort === "name") runs.sort((a, b) => a.label.localeCompare(b.label));
+    else if (sort === "success") runs.sort((a, b) => (b.success ?? -1) - (a.success ?? -1));
+    else if (sort === "seed") runs.sort((a, b) => (a.training_seed ?? 0) - (b.training_seed ?? 0) || a.label.localeCompare(b.label));
+    return runs.map(run => ({...run, label: Number.isFinite(run.success) ? `${run.label} · ${percent(run.success)} success` : run.label}));
+  }
   function selectExperiment() {
-    options("run-select", currentExperiment()?.runs || []); selectRun();
+    const previous = $("run-select").value, runs = visibleRuns();
+    options("run-select", runs);
+    if (runs.some(run => run.id === previous)) $("run-select").value = previous;
+    if (!runs.length) { options("phase-select", []); text("message", "No run matches the filter."); return; }
+    selectRun();
   }
   function selectRun() {
     options("phase-select", currentRun()?.phases || []); selectPhase();
@@ -85,7 +124,9 @@
     const phase = currentPhase();
     if (!phase) return;
     const bounds = phase.episodes, input = $("episode-number");
-    input.min = bounds.min; input.max = bounds.max; input.value = bounds.min;
+    const wanted = restoring && restoring.p === phase.id ? Number(restoring.ep) : NaN;
+    input.min = bounds.min; input.max = bounds.max; input.value = Number.isInteger(wanted) ? wanted : bounds.max;
+    loadOutcomes(phase);
     input.disabled = false;
     $("episode-options").replaceChildren(...(bounds.ids || []).map(id => {
       const option = node("option"); option.value = id; return option;
@@ -129,11 +170,13 @@
     const run = value.run || (runParts.length ? runParts.join("/") : "Selected export");
     return {experiment, run};
   }
-  function load(value) {
-    if (!value || value.schema_version !== 1 || !Array.isArray(value.episodes) || !value.episodes.length) throw new Error("This is not an episode export.");
-    const identity = embeddedIdentity(value), groups = new Map();
-    const mixed = new Set(value.episodes.map(ep => ep.adapter)).size > 1;
+  function load(input, live = false) {
+    const values = Array.isArray(input) ? input : [input], groups = new Map();
     embeddedRecordings.clear();
+    for (const value of values) {
+    if (!value || value.schema_version !== 1 || !Array.isArray(value.episodes) || !value.episodes.length) throw new Error("This is not an episode export.");
+    const identity = embeddedIdentity(value);
+    const mixed = new Set(value.episodes.map(ep => ep.adapter)).size > 1;
     for (const ep of value.episodes) {
       const experiment = ep.experiment || identity.experiment;
       if (!groups.has(experiment)) groups.set(experiment, {id: experiment, label: experiment, runs: new Map()});
@@ -150,6 +193,7 @@
       if (phase.episodes.ids.includes(ep.id)) throw new Error("Duplicate episode number in this run and phase.");
       phase.episodes.ids.push(ep.id); embeddedRecordings.get(phase.id).episodes.push(ep);
     }
+    }
     const experiments = [...groups.values()];
     for (const experiment of experiments) {
       experiment.runs = [...experiment.runs.values()];
@@ -161,12 +205,58 @@
         }
       }
     }
-    setLibrary({schema_version: 1, experiments}, false);
+    setLibrary({schema_version: 1, experiments}, live);
+  }
+  async function loadOutcomes(phase) {
+    if (outcomes.has(phase.id)) { updateEpisodeNav(); return; }
+    try {
+      const list = liveLibrary
+        ? (await fetchJSON(`/api/outcomes?recording=${encodeURIComponent(phase.id)}`)).episodes
+        : (embeddedRecordings.get(phase.id)?.episodes || []).filter(ep => "success" in ep).map(ep => [ep.id, Boolean(ep.success)]);
+      outcomes.set(phase.id, list);
+    } catch { outcomes.set(phase.id, []); }
+    updateEpisodeNav();
+  }
+  function episodeIds(phase) {
+    const bounds = phase.episodes;
+    if (bounds.ids) return bounds.ids;
+    const list = outcomes.get(phase.id);
+    return list && list.length ? list.map(([id]) => id) : null;
+  }
+  function stepEpisode(direction, success) {
+    const phase = currentPhase(); if (!phase) return;
+    const current = Number($("episode-number").value);
+    let target = null;
+    if (success === undefined) {
+      const ids = episodeIds(phase);
+      if (ids) { const candidates = ids.filter(id => direction > 0 ? id > current : id < current); target = candidates.length ? (direction > 0 ? Math.min(...candidates) : Math.max(...candidates)) : null; }
+      else { const next = current + direction; target = next >= phase.episodes.min && next <= phase.episodes.max ? next : null; }
+    } else {
+      const list = (outcomes.get(phase.id) || []).filter(([id, ok]) => ok === success && id > current);
+      target = list.length ? list[0][0] : null;
+      if (target === null) { text("message", `No later ${success ? "successful" : "failed"} episode.`); return; }
+    }
+    if (target === null) return;
+    $("episode-number").value = target; selectEpisode();
+  }
+  function updateEpisodeNav() {
+    const phase = currentPhase(), known = phase && (outcomes.get(phase.id) || []).length > 0;
+    $("next-failure").disabled = $("next-success").disabled = !known;
+    $("previous-episode").disabled = $("next-episode").disabled = !phase;
+  }
+  async function loadStaticSite() {
+    // Published copy (e.g. GitHub Pages): exports.json lists the export files next to the page
+    const files = await fetchJSON("exports.json");
+    load(await Promise.all(files.map(file => fetchJSON(file))));
+    $("library-link").hidden = true; $("refresh-library").hidden = true;
   }
   async function refreshLibrary() {
     $("refresh-library").disabled = true; text("message", "Finding saved runs…"); $("message").classList.add("loading");
     try { setLibrary(await fetchJSON("/api/catalog"), true); }
-    catch (error) { text("message", "Start the run library with: venv/bin/python scripts/view_episodes.py"); $("empty").hidden = false; }
+    catch (error) {
+      try { await loadStaticSite(); }
+      catch { text("message", "Start the run library with: venv/bin/python scripts/view_episodes.py"); $("empty").hidden = false; }
+    }
     finally { $("refresh-library").disabled = false; $("message").classList.remove("loading"); }
   }
   function prepareBanks() {
@@ -216,10 +306,11 @@
   }
   function prepareHeads() {
     const heads = episode().frames.find(f => f.memory?.heads?.length)?.memory.heads || [];
-    const all = node("option", "All heads"); all.value = "all";
+    const previous = $("head-select").value, all = node("option", "All heads"); all.value = "all";
     $("head-select").replaceChildren(all, ...heads.map(h => {
       const option = node("option", `Head ${h.head + 1}`); option.value = h.head; return option;
     }));
+    if (heads.some(h => String(h.head) === previous)) $("head-select").value = previous;
   }
   function drawLegend(visibleKinds, hasTrail) {
     const legend = $("scene-legend");
@@ -394,7 +485,7 @@
     text("memory-count", f.memory ? `${entries.length} / ${f.memory.capacity ?? memoryCapacity}` : "");
     text("memory-note", f.terminal ? "No memory read at the terminal frame." : !ep.memory_available ? ep.memory_note || "This model has no external kNN memory." : !entries.length ? "Empty: earlier observations are still inside the local context." : "Fixed memory slots. Select an entry to inspect its source observation.");
     renderSlots("memory-bank", memoryCapacity, new Map(entries.map(e => [e.slot, tokenButton(e.step, hits.has(e.step) ? "retrieved-token" : "memory-token", hits.get(e.step))])));
-    text("retrieval-note", f.memory?.heads?.length ? `One read per head${f.memory.top_k ? ` · top-k ${f.memory.top_k}` : ""}. Read weights are normalized among retrieved entries; top-1 always has weight 100%.` : "No retrieval records for this frame.");
+    text("retrieval-note", f.memory?.heads?.length ? `One read per head${f.memory.top_k ? ` · top-k ${f.memory.top_k}` : ""}. Read weights are the softmax over the retrieved entries and sum to 100%.` : "No retrieval records for this frame.");
     $("heads").replaceChildren();
     for (const head of selectedHeads()) {
       const card = node("div", undefined, "head-card");
@@ -441,7 +532,7 @@
         row.append(node("span",names[i]),track,node("span",number(q),"mono")); $("q-values").append(row);
       });
     }
-    drawScene(); renderMemory();
+    drawScene(); renderMemory(); writeHash();
   }
   function download(blob, filename) {
     const url=URL.createObjectURL(blob), a=node("a"); a.href=url; a.download=filename; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -457,6 +548,9 @@
   $("speed").onchange=()=>{if(timer){stop();$("play").click();}};
   $("experiment-select").onchange=selectExperiment;
   $("run-select").onchange=selectRun;
+  $("run-filter").oninput=selectExperiment; $("run-sort").onchange=selectExperiment;
+  $("previous-episode").onclick=()=>stepEpisode(-1); $("next-episode").onclick=()=>stepEpisode(1);
+  $("next-failure").onclick=()=>stepEpisode(1,false); $("next-success").onclick=()=>stepEpisode(1,true);
   $("phase-select").onchange=selectPhase;
   $("episode-number").onchange=selectEpisode;
   $("refresh-library").onclick=refreshLibrary;
@@ -477,12 +571,14 @@
     try{load(JSON.parse(await file.text()));}catch(error){text("message",error.message);} event.target.value="";
   };
   window.addEventListener("keydown",event=>{
-    if(!data||/INPUT|SELECT|TEXTAREA|BUTTON|SUMMARY/.test(event.target.tagName))return;
+    if(!data||/INPUT|SELECT|TEXTAREA|SUMMARY/.test(event.target.tagName)||(event.target.tagName==="BUTTON"&&/^( |Enter)$/.test(event.key)))return;
     if(event.key==="ArrowRight"){event.preventDefault();stop();go(frameIndex+1);}
     else if(event.key==="ArrowLeft"){event.preventDefault();stop();go(frameIndex-1);}
     else if(event.key==="Home"){event.preventDefault();stop();go(0);}
     else if(event.key==="End"){event.preventDefault();stop();go(episode().frames.length-1);}
     else if(event.code==="Space"){event.preventDefault();$("play").click();}
+    else if(event.key==="n"){stepEpisode(1);} else if(event.key==="p"){stepEpisode(-1);}
+    else if(event.key==="f"){stepEpisode(1,false);} else if(event.key==="s"){stepEpisode(1,true);}
   });
   try{const embedded=JSON.parse($("episode-data").textContent);if(embedded)load(embedded);else if(location.protocol.startsWith("http"))refreshLibrary();}catch(error){text("message",error.message);}
 })();

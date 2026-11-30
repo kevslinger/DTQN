@@ -86,6 +86,8 @@ class KnnIntegrationTests(unittest.TestCase):
                 settings = config(env=name, buf_size=100000)
                 env, horizon = make_environment(settings)
                 try:
+                    # Both environments draw from np_random, which seeding creates
+                    set_global_seed(settings.training_seed, env)
                     agent = build_agent(settings, env, horizon, "cpu", evaluation=True)
                     agent.eval_on()
                     agent.context_reset(env.reset())
