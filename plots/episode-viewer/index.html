@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Local, step-by-step DTQN episode and memory inspection.">
+  <title>DTQN · Episode viewer</title>
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1>DTQN · Episode viewer</h1>
+    <div class="header-actions"><a id="library-link" class="button" href="http://127.0.0.1:8765">Browse saved runs</a><label class="button file-button">Open episode JSON<input id="file-input" type="file" accept=".json,application/json"></label></div>
+  </header>
+  <main>
+    <div id="message" role="status" aria-live="polite"></div>
+    <section class="browser-controls" aria-label="Recording selection">
+      <div><label for="experiment-select">Experiment</label><select id="experiment-select" disabled><option>Open a recording</option></select></div>
+      <div class="run-control"><label for="run-select">Training run</label><select id="run-select" disabled><option>Select experiment</option></select></div>
+      <div><label for="phase-select">Phase</label><select id="phase-select" disabled><option>Select training run</option></select></div>
+      <div class="episode-control"><label for="episode-number">Episode number</label><input id="episode-number" type="number" min="0" step="1" list="episode-options" disabled><datalist id="episode-options"></datalist><span id="episode-range" class="mono"></span></div>
+      <button id="refresh-library" type="button" hidden>Refresh runs</button>
+    </section>
+    <p id="library-note" class="provenance"></p>
+    <section id="empty" class="empty-state">
+      <span class="eyebrow">Inspect a rollout</span>
+      <h2>Follow every decision.<br>See what the model remembered.</h2>
+      <p>Browse all recorded experiments, training runs, and phases with the local viewer command below. You can also open an exported episode JSON. Images are saved only when you export a frame.</p>
+      <pre>venv/bin/python scripts/view_episodes.py</pre>
+    </section>
+    <div id="workspace" hidden>
+      <section class="run-bar" aria-label="Episode selection">
+        <div class="run-meta"><span id="env-name"></span><span id="run-settings"></span></div>
+        <span id="outcome" class="badge"></span>
+      </section>
+      <p id="provenance" class="provenance"></p>
+      <div class="layout">
+        <aside class="panel full-memory">
+          <div class="panel-heading"><h2>Full memory</h2><span id="memory-count" class="mono"></span></div>
+          <p id="memory-note" class="muted"></p>
+          <div id="memory-bank" class="token-bank slot-grid" aria-label="External memory slots"></div>
+        </aside>
+        <div class="main-column">
+          <section class="panel scene-panel">
+            <div class="panel-heading"><h2 id="scene-heading">Corridor</h2><span id="coordinate" class="mono"></span></div>
+            <p class="muted map-note">Camera follows the agent. The map shows the episode layout; the model receives only the observation below.</p>
+            <div id="scene-container"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Episode corridor"></svg></div>
+            <div id="scene-legend" class="legend" role="list" aria-label="Key for the visible map"></div>
+            <div class="transport">
+              <button id="first" type="button" title="First step (Home)">First</button>
+              <button id="previous" type="button" title="Previous step (Left key)">Previous</button>
+              <button id="play" type="button" class="primary">Play</button>
+              <button id="next" type="button" title="Next step (Right key)">Next</button>
+              <label class="speed-label" for="speed">Speed<select id="speed"><option value="1200">Slow</option><option value="600" selected>Normal</option><option value="200">Fast</option></select></label>
+            </div>
+            <label class="timeline-label" for="timeline"><span id="step-label"></span><span id="action-label"></span></label>
+            <input id="timeline" type="range" min="0" max="0" value="0" aria-label="Episode step">
+            <div class="exports"><button id="export-svg" type="button">Export frame SVG</button><button id="export-png" type="button">Export frame PNG</button><button id="export-json" type="button">Export episode JSON</button></div>
+          </section>
+          <section class="panel observation-panel">
+            <div class="panel-heading"><h2 id="observation-label">Observation</h2><span id="reward" class="mono"></span></div>
+            <code id="observation"></code>
+            <div id="q-values" class="q-values"></div>
+            <details><summary>Environment details</summary><pre id="world-state"></pre></details>
+          </section>
+        </div>
+        <aside class="memory-column">
+          <section class="panel">
+            <div class="panel-heading"><h2>Recent context</h2><span id="context-count" class="mono"></span></div>
+            <div id="context-bank" class="token-bank slot-grid" aria-label="Recent context slots"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-heading"><h2>Retrieved fragments</h2><label for="head-select" class="sr-only">Attention head</label><select id="head-select"><option value="all">All heads</option></select></div>
+            <p id="retrieval-note" class="muted"></p><div id="heads"></div>
+          </section>
+        </aside>
+      </div>
+      <footer>Step numbers label observations, starting at 1. Each frame is before its action; the final frame shows the resulting terminal state. No images are saved automatically.</footer>
+    </div>
+  </main>
+  <script id="episode-data" type="application/json">null</script>
+  <script src="viewer.js"></script>
+</body>
+</html>
