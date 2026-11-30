@@ -1,5 +1,129 @@
 \section{Background}
 \label{sec:background}
-% TODO: Essentials of RL for a DL audience: MDP/POMDP, Q-learning,
-% DQN (replay buffer, target network), DRQN and DTQN.
-% refs: \cite{sutton2018rl,kaelbling1998pomdp,mnih2015dqn,vanhasselt2016ddqn,hausknecht2015drqn,esslinger2022dtqn,vaswani2017attention}
+
+\subsection{Reinforcement learning and partial observability}
+
+An agent interacts with a Markov decision process (MDP) given by states
+$s \in \mathcal{S}$, actions $a \in \mathcal{A}$, a transition distribution
+$P(s' \mid s, a)$, a reward function $R(s, a)$, and a discount factor
+$\gamma \in [0, 1)$~\cite{sutton2018rl}. The agent seeks a policy that maximizes
+the expected discounted return $\mathbb{E}\big[\sum_{t} \gamma^{t} r_t\big]$.
+Q-learning~\cite{watkins1992qlearning} estimates the optimal action-value
+function $Q^{*}$ with the update
+\begin{equation}
+  Q(s_t, a_t) \leftarrow Q(s_t, a_t) + \alpha \Big[ r_t + \gamma
+  \max_{a'} Q(s_{t+1}, a') - Q(s_t, a_t) \Big].
+\end{equation}
+Deep Q-networks replace the table with a neural network $Q_\theta$, trained
+with experience replay and a periodically updated target
+network~\cite{mnih2015dqn}.
+
+In a partially observable Markov decision process (POMDP), the agent does not
+see $s_t$. It receives an observation $o_t$ drawn from an observation function
+$O(o \mid s, a)$~\cite{kaelbling1998pomdp}. Several states can produce the same
+observation, so the best action may depend on the whole history
+$h_t = \{(o_0, a_0), \ldots, (o_{t-1}, a_{t-1}), o_t\}$ rather than on
+$o_t$ alone. Replacing $s_t$ with a fixed-length window of recent observations
+is an approximation, and its quality depends on how much of the history the
+window covers.
+
+\subsection{Transformers and self-attention}
+
+A transformer processes a sequence of $n$ token embeddings $X \in \mathbb{R}^{n \times d}$
+with self-attention~\cite{vaswani2017attention}. Each token is projected to a
+query, a key, and a value, and the output is a weighted sum of the values:
+\begin{equation}
+  \mathrm{Attention}(Q, K, V) = \mathrm{softmax}\!\left(\frac{Q K^{\top}}{\sqrt{d_k}} + M\right) V,
+\end{equation}
+where $M$ is an additive mask. Several attention heads run in parallel, and
+each is followed by a position-wise feedforward network. A decoder uses a
+causal mask ($M_{ij} = -\infty$ for $j > i$), so that each position attends only
+to itself and earlier positions. Because attention ignores the order of its inputs,
+positional information is added to the embeddings, either as sinusoidal
+functions or as learned vectors~\cite{vaswani2017attention}. Every position can attend to every retained
+position in one step, but the cost of full attention grows as $O(n^2 d)$ per
+layer~\cite{vaswani2017attention}, which is why the length of the window is a
+design parameter.
+
+\subsection{Transformers in reinforcement learning}
+
+Transformers have entered RL in five roles: as a memory module for online
+agents, as a sequence model over offline trajectories, as a world model, as a
+value or Q-function, and as an encoder for structured inputs or a generalist
+policy. A recent survey organizes this literature into architecture
+enhancements and trajectory optimization~\cite{hu2022transformer}. Table~\ref{tab:transformer-milestones}
+lists the milestones that shape the present work.
+
+\begin{table}[t]
+  \centering
+  \caption{Milestones in the use of transformers for reinforcement learning.}
+  \label{tab:transformer-milestones}
+  \footnotesize
+  \begin{tabular}{@{}l p{3.4cm} p{5.2cm} p{4.4cm}@{}}
+    \toprule
+    Year & Work & Role of the transformer & Setting and reported result \\
+    \midrule
+    2019 & AlphaStar~\cite{vinyals2019alphastar} & Transformer over the set of game units, with an LSTM core & Online, multi-agent StarCraft~II; Grandmaster level for all three races \\
+    2020 & GTrXL~\cite{parisotto2020gtrxl} & Stabilized transformer memory for agents & Online RL trained from scratch with memory \\
+    2021 & Hansen et al.~\cite{hansen2021svea} & ConvNet and ViT encoders for Q-learning & Image-based RL under data augmentation \\
+    2021 & Decision Transformer~\cite{chen2021dt} & Return-conditioned autoregressive policy & Offline; matches or exceeds offline baselines on Atari, Gym and Key-to-Door \\
+    2021 & Trajectory Transformer~\cite{janner2021tt} & Joint model of states, actions and rewards, planned with beam search & Offline RL; competitive with the best prior offline methods \\
+    2022 & Online DT~\cite{zheng2022odt} & Decision Transformer with online fine-tuning & Offline pretraining followed by online learning \\
+    2022 & Multi-Game DT~\cite{lee2022mgdt} & One set of weights for many games & Offline; up to 46 Atari games near human level \\
+    2022 & Gato~\cite{reed2022gato} & Decoder-only generalist, 1.2B parameters & Supervised and offline, across tasks and embodiments \\
+    2022 & DTQN~\cite{esslinger2022dtqn} & Transformer decoder as a Q-network over a history window & Online, partially observable tasks \\
+    2023 & IRIS~\cite{micheli2023iris} & Autoregressive transformer as a world model & Atari 100k; mean human-normalized score 1.046 \\
+    2023 & Q-Transformer~\cite{chebotar2023qtransformer} & Per-dimension Q-value tokens & Offline robotic RL \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Memory for online agents.} Parisotto et al.\ found that the standard
+transformer block was unstable in RL. Their GTrXL reorders the layer
+normalization, which keeps an identity path through the block, and replaces the
+residual connections with GRU-style gates~\cite{parisotto2020gtrxl}. DTQN builds
+on this line. It uses a transformer decoder as a Q-network over the last $k$
+observations, learns positional encodings, and trains on the Q-values of every
+timestep in the window. DTQN evaluates GTrXL's modifications as ablations and
+compares its agent with DRQN and related recurrent and attention-based
+baselines~\cite{esslinger2022dtqn}.
+
+\paragraph{Sequence models for offline RL.} Decision Transformer recasts RL as
+return-conditioned sequence modeling. It conditions an autoregressive model on
+the desired return, past states and actions, so that it avoids temporal-difference
+bootstrapping~\cite{chen2021dt}. Trajectory Transformer discretizes states,
+actions and rewards into one token stream and uses beam search as a planner~\cite{janner2021tt}.
+Online Decision Transformer adds an online fine-tuning phase~\cite{zheng2022odt},
+and Multi-Game Decision Transformers train one model on up to 46 Atari
+games~\cite{lee2022mgdt}. Gato extends the same serialization idea to many
+tasks and embodiments with supervised training~\cite{reed2022gato}.
+
+\paragraph{World models and value functions.} IRIS learns a world model from a
+discrete autoencoder and an autoregressive transformer, then trains its
+policy on imagined trajectories. It reaches a mean human-normalized score of
+1.046 on Atari 100k and beats humans on 10 of 26 games~\cite{micheli2023iris}.
+Q-Transformer represents the Q-value of each action dimension as a separate
+token, which lets a sequence model perform Q-learning in offline robotic
+tasks~\cite{chebotar2023qtransformer}. Hansen et al.\ showed that ConvNet and
+ViT encoders can be stabilized for Q-learning under data
+augmentation~\cite{hansen2021svea}.
+
+\paragraph{Gap addressed here.} Most of these milestones either train on fixed
+datasets (Decision Transformer, Trajectory Transformer, Multi-Game Decision
+Transformer, Gato, Q-Transformer) or use the transformer as a world model
+(IRIS). The setting of DTQN and of this paper is different: a value-based
+agent that learns online from its own interaction under partial observability,
+with a transformer Q-network whose reach is limited to its window. This is the
+setting in which the window limit described in Section~\ref{sec:introduction}
+applies.
+
+\subsection{Deep Transformer Q-Networks}
+
+At timestep $t$, DTQN embeds each of the last $k$ observations, adds a learned
+positional encoding for its position in the window, and passes the sequence
+through transformer decoder layers with causal masking. The output is a
+Q-value vector for every prefix of the window, so the network produces $k$
+action-value estimates in one forward pass. Training regresses all of them
+toward their targets, while acting uses only the Q-values of the most recent
+observation~\cite{esslinger2022dtqn}. The window length is fixed in advance, and
+observations outside it are not visible to the network.
