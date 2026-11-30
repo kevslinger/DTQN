@@ -1,0 +1,30 @@
+{
+  "parameters": [
+    {
+      "model": ["DTQN", "DTQN-kNN"],
+      "env": ["POMDP-hallway-episodic-v0", "POMDP-heavenhell_3-episodic-v0"],
+      "max_episode_steps": [250],
+      "in_embed": [64],
+      "context": [50],
+      "layers": [2],
+      "num_steps": [50000],
+      "prefill_steps": [50000],
+      "bag_size": [0]
+    },
+    {
+      "model": ["DTQN", "DTQN-kNN"],
+      "env": ["gv_memory.7x7.yaml", "DiscreteCarFlag-v0"],
+      "context": [50],
+      "layers": [2],
+      "num_steps": [50000],
+      "prefill_steps": [50000],
+      "bag_size": [0]
+    }
+  ],
+  "train_seeds": 5,
+  "eval_episodes": 100,
+  "eval_interval": 10000,
+  "comparisons": [
+    ["DTQN-kNN", "DTQN"]
+  ]
+}

@@ -11,6 +11,7 @@ from analysis.criteria import (
     SUCCESS_TARGET,
     WITHIN_WINDOW,
     evaluate_hypothesis,
+    has_dependency_lengths,
     window_regime,
 )
 from analysis.metrics import (
@@ -85,6 +86,10 @@ class WindowRegimeTests(unittest.TestCase):
     def test_unknown_environment_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "dependency length"):
             window_regime(algorithm("DTQN", 10), [("CarFlag-v0", 10)])
+
+    def test_dependency_lengths_cover_every_task(self) -> None:
+        self.assertTrue(has_dependency_lengths([TASK]))
+        self.assertFalse(has_dependency_lengths([TASK, ("CarFlag-v0", 10)]))
 
 
 class BeyondWindowTests(unittest.TestCase):

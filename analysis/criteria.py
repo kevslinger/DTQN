@@ -65,6 +65,11 @@ def describe_criteria() -> str:
     )
 
 
+def has_dependency_lengths(tasks: Sequence[Tuple[Any, ...]]) -> bool:
+    """Whether every task's environment has a registered dependency length."""
+    return all(task[TASK_FIELDS.index("env")] in DEPENDENCY_LENGTHS for task in tasks)
+
+
 def window_regime(algorithm: Tuple[Any, ...], tasks: Sequence[Tuple[Any, ...]]) -> str:
     """Whether the context of `algorithm` misses or holds the cue in every task."""
     context = algorithm[ALGORITHM_FIELDS.index("context")]

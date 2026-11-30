@@ -12,7 +12,12 @@ from typing import Any, Dict, List, Sequence
 import numpy as np
 
 from analysis import plots, tables
-from analysis.criteria import HYPOTHESIS, describe_criteria, evaluate_hypothesis
+from analysis.criteria import (
+    HYPOTHESIS,
+    describe_criteria,
+    evaluate_hypothesis,
+    has_dependency_lengths,
+)
 from analysis.diagnostics import SIDE_BIAS_THRESHOLD, side_bias
 from analysis.metrics import (
     AGGREGATE_METRICS,
@@ -120,6 +125,10 @@ def write_tables(
     summary_dir.mkdir(parents=True, exist_ok=True)
     sections = [header]
     for name, rows in named_rows.items():
+        if not rows:
+            # Side-bias rows exist only for tasks with a left/right goal
+            logger.warning("No rows for %s; table skipped", name)
+            continue
         tables.write_csv(summary_dir / f"{name}.csv", rows)
         if name in LATEX_CAPTIONS:
             label = "tab:" + name.replace("_", "-")
@@ -230,7 +239,14 @@ def main() -> None:
         named_rows["probability_of_improvement"] = tables.improvement_rows(
             improvements, PAIR_SEPARATOR
         )
-        if tuple(HYPOTHESIS) in spec.comparisons:
+        if tuple(HYPOTHESIS) in spec.comparisons and not has_dependency_lengths(
+            data.tasks
+        ):
+            logger.warning(
+                "Skipping the hypothesis criteria: some environments have no "
+                "registered dependency length"
+            )
+        elif tuple(HYPOTHESIS) in spec.comparisons:
             verdicts = evaluate_hypothesis(
                 data.algorithms, data.tasks, aggregates, improvements, metric_names
             )

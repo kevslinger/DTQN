@@ -1,0 +1,15 @@
+\begin{table}[t]
+\centering
+\small
+\caption{Hallway with 5 seeds (50k steps). Final return, min-max normalized per task over all runs: point estimate, 95\% stratified bootstrap confidence interval and standard deviation.}
+\label{tab:paper-envs-hallway-aggregate-metrics-return}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+algorithm & Mean & IQM & Median & Optimality Gap & Std \\
+\midrule
+DTQN context=50 layers=2 & 0.49 [0.20, 0.77] & 0.45 [0.10, 0.87] & 0.49 [0.20, 0.77] & 0.51 [0.23, 0.80] & 0.383 \\
+DTQN-kNN context=50 layers=2 & 0.43 [0.25, 0.72] & 0.31 [0.23, 0.79] & 0.43 [0.25, 0.72] & 0.57 [0.28, 0.75] & 0.323 \\
+\bottomrule
+\end{tabular}}
+\end{table}

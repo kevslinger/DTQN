@@ -1,0 +1,15 @@
+\begin{table}[t]
+\centering
+\small
+\caption{DTQN paper environments (Hallway, HeavenHell, GridVerse memory 7x7, Car Flag; 3 seeds, 50k steps). Final return, min-max normalized per task over all runs: point estimate, 95\% stratified bootstrap confidence interval and standard deviation.}
+\label{tab:paper-envs-aggregate-metrics-return}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+algorithm & Mean & IQM & Median & Optimality Gap & Std \\
+\midrule
+DTQN context=50 layers=2 & 0.43 [0.28, 0.59] & 0.37 [0.20, 0.63] & 0.34 [0.21, 0.57] & 0.57 [0.41, 0.72] & 0.35 \\
+DTQN-kNN context=50 layers=2 & 0.60 [0.44, 0.75] & 0.63 [0.39, 0.86] & 0.57 [0.32, 0.85] & 0.40 [0.25, 0.56] & 0.37 \\
+\bottomrule
+\end{tabular}}
+\end{table}
