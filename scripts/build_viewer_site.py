@@ -46,6 +46,9 @@ def labelled(data: Dict[str, Any]) -> Dict[str, Any]:
     data["experiment"] = f"{task} · context {context}" + (
         f" · {layers} layers" if layers and parameters.get("model") != "DQN" else ""
     )
+    # Checkpoint replays carry the kNN memory reads; list them apart from training
+    if data.get("source") == "checkpoint_rollout":
+        data["experiment"] += " · memory reads"
     data["run"] = (
         f"{parameters.get('model', 'model')} · seed {parameters.get('training_seed', '?')}"
     )

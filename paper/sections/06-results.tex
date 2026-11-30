@@ -74,8 +74,13 @@ context 6 and 2 layers (seed 1) on the first five evaluation episodes reproduces
 the grid's evaluation outcomes exactly (5/5 successes, against 3/5 for DTQN with
 the same context). At the junction, where the cue left the context four steps
 earlier, one attention head reads the cue observation from external memory with
-99\% of its read weight, and the greedy action follows it. These rollouts are
-available in the interactive episode viewer (see the repository).
+99\% of its read weight, and the greedy action follows it. These evaluation
+episodes, for seeds 1--5 of DTQN-kNN and DTQN with context 6, can be replayed step
+by step with the memory contents and every head's reads in an interactive episode
+viewer\footnote{\url{https://andersongacfilho.github.io/DTQN-EpisodicMemory/},
+experiment ``Passive T-Maze \textperiodcentered{} corridor 10 \textperiodcentered{}
+context 6 \textperiodcentered{} 2 layers \textperiodcentered{} memory reads''.}, which also shows sampled training episodes of every T-Maze and
+Car Flag run.
 
 \subsection{Environments from the DTQN paper}
 \label{sec:results-dtqn-envs}
