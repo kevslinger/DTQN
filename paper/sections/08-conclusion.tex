@@ -1,6 +1,46 @@
 \section{Conclusion}
 \label{sec:conclusion}
-% TODO: Summary of contributions, findings and future work.
+
+We coupled the external kNN memory of Memorizing Transformers
+\cite{wu2022memorizing} to DTQN \cite{esslinger2022dtqn} as a pluggable module:
+the key and value of each step that leaves the context window are stored per
+episode, and one attention layer mixes its local attention with the top-$k$
+entries retrieved by similarity through a learned per-head gate. The question was
+whether this lets a Deep Q-Learning agent use information older than its context
+window without hurting it when the information is still inside the window.
+
+On the Passive T-Maze, where the cue is 11 observations before the decision, the
+answer is yes. With a context of 6, the cue is out of DTQN's window and DTQN ends
+at chance (interquartile mean 0.48 over five seeds), as do DRQN trained on
+sequences of the same length and a memoryless DQN, while DTQN-kNN solves the task
+in every seed (1.00) with 2 or 3 layers; the probability that DTQN-kNN beats DTQN
+is 1.00. With a context of 12, which holds the cue, both agents solve it and tie.
+Replaying the trained policy shows the mechanism: at the junction, one attention
+head reads the cue observation from external memory with 99\% of its read weight
+and the greedy action follows it. On four environments from the DTQN paper,
+evaluated with the original context of 50, DTQN-kNN and DTQN tie (probability of
+improvement 0.52, interval [0.34, 0.70]), but at the 50\,000 training steps our
+compute allowed neither agent clearly learns these tasks, so this tie is weak
+evidence for the no-loss hypothesis.
+
+The study has clear limits. The T-Maze uses a single corridor length, and DTQN
+with a context that covers the cue solves it too, so we have not shown that the
+memory is cheaper or more accurate than simply enlarging the context; that
+requires dependencies far longer than any feasible window and a measured
+comparison of time and GPU memory. The memory also has a cost of its own: because
+the entries of earlier steps are recomputed with the current network at every
+update, DTQN-kNN trained about an order of magnitude slower per step than DTQN in
+our runs. The evidence of retrieval is qualitative, from replayed episodes rather
+than a systematic diagnostic over all decisions, and the design ablations (gate,
+top-$k$, memory layer, stop-gradient against a differentiable memory) remain to
+be run.
+
+Future work follows from these limits: longer corridors and the Noisy T-Maze and
+Associative Corridor variants to separate retrieval from the context length; a
+cost comparison against larger contexts; longer training budgets on the DTQN
+paper environments; a logged retrieval diagnostic; the ablations above; and the
+collection-time cached memory variant, which avoids the recomputation at the
+price of stale entries.
 
 \paragraph{Code and data.} The implementation, experiment grids, analysis
 scripts, evaluation replays and paper sources are available at
